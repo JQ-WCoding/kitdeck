@@ -7,6 +7,8 @@
   var esc = window.kitMd.esc;
   var KO = (navigator.language || '').toLowerCase().indexOf('ko') === 0;
   function t(en, ko) { return KO ? ko : en; }
+  function ic(n, cls) { return '<svg class="i' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' + ((window.kitIcons || {})[n] || '') + '</svg>'; }
+  window.kitIc = ic;
 
   var STAGES = ['analyzing', 'approved', 'checked', 'verified', 'human_verified', 'other'];
   var STAGE = {
@@ -111,12 +113,13 @@
       ruleTree(s).forEach(function (r) {
         var d = r.d;
         if (!keep(d.group + ' ' + d.name + ' ' + d.title)) return;
-        var pre = f ? '' : r.prefix;
-        out.push({ key: 'd:' + d.path, kind: 'doc', d: d, group: r.group, html:
-          '<span class="tree">' + esc(pre) + '<i class="gdot" style="background:' + (DOCCOLOR[d.group] || 'var(--dim)') + '"></i></span>' +
-          '<div style="min-width:0"><div class="t2" style="color:var(--text)">' + esc(d.title || d.name) + '</div>' +
-          '<div class="t1" style="color:var(--dim);font-size:11px">' + esc(relPath(d.path)) + (d.summary ? ' · ' + esc(d.summary) : '') + '</div></div>' +
-          '<div class="side">' + (d.links.length ? '→' + d.links.length : '') + '</div>' });
+        var guides = f ? [] : r.guides;
+        out.push({ key: 'd:' + d.path, kind: 'doc', cls: 'doc', d: d, group: r.group, html:
+          '<span class="tg">' + guides.map(function (g) { return '<i class="' + g + '"></i>'; }).join('') +
+          '<i class="me' + (r.kids && !f ? ' kids' : '') + '" style="--c:' + (DOCCOLOR[d.group] || 'var(--dim)') + '"></i></span>' +
+          '<div class="body"><div class="doctitle">' + esc(d.title || d.name) + '</div>' +
+          '<div class="docpath">' + esc(relPath(d.path)) + (d.summary ? ' · ' + esc(d.summary) : '') + '</div></div>' +
+          '<div class="side links" title="' + t('links to', '연결한 문서') + '">' + (d.links.length ? d.links.length + ' →' : '') + '</div>' });
       });
     } else if (S.tab === 'run') {
       s.worktrees.forEach(function (w) {
@@ -154,17 +157,20 @@
   function ruleTree(s) {
     var by = {}, seen = {}, rows = [];
     s.rules.forEach(function (d) { by[d.path] = d; });
-    function walk(d, prefix, group) {
+    // guides: one cell per level above this row; 'v' line continues, 'n' blank, 't' tee, 'l' last child.
+    function walk(d, above, conn, group) {
       seen[d.path] = true;
-      rows.push({ d: d, prefix: prefix, group: group });
+      var row = { d: d, guides: conn ? above.concat([conn]) : above, group: group, kids: false };
+      rows.push(row);
       var kids = d.links.map(function (p) { return by[p]; }).filter(function (k) { return k && !seen[k.path]; });
       kids.forEach(function (k) { seen[k.path] = true; });
-      var base = prefix.replace(/├─ $/, '│  ').replace(/└─ $/, '   ');
-      kids.forEach(function (k, i) { walk(k, base + (i === kids.length - 1 ? '└─ ' : '├─ '), group); });
+      row.kids = kids.length > 0;
+      var next = conn ? above.concat([conn === 't' ? 'v' : 'n']) : above;
+      kids.forEach(function (k, i) { walk(k, next, i === kids.length - 1 ? 'l' : 't', group); });
     }
-    s.rules.filter(function (d) { return d.group === 'router'; }).forEach(function (d) { walk(d, '', 'tree'); });
+    s.rules.filter(function (d) { return d.group === 'router'; }).forEach(function (d) { walk(d, [], null, 'tree'); });
     ['rules', 'guide', 'skill', 'agent'].forEach(function (g) {
-      s.rules.filter(function (d) { return d.group === g && !seen[d.path]; }).forEach(function (d) { walk(d, '', g === 'rules' ? 'orphan' : g); });
+      s.rules.filter(function (d) { return d.group === g && !seen[d.path]; }).forEach(function (d) { walk(d, [], null, g === 'rules' ? 'orphan' : g); });
     });
     return rows;
   }
@@ -199,11 +205,11 @@
           var n = window.kitTerm.count(w.path);
           return '<div class="wt" data-wt="' + esc(w.path) + '" title="' + esc(w.path) + '"><span class="dot" style="background:' + (n ? 'var(--green)' : 'var(--line)') + '"></span>' +
             '<span class="wn">' + esc(w.branch || base(w.path)) + '</span>' + (w.changes ? '<span class="q">±' + w.changes + '</span>' : '') +
-            '<button class="wc" data-claude="' + esc(w.path) + '" title="' + t('Start Claude here', '여기서 Claude 시작') + '">▶</button></div>';
+            '<button class="wc" data-claude="' + esc(w.path) + '" title="' + t('Start Claude here', '여기서 Claude 시작') + '">' + ic('play', 's') + '</button></div>';
         }).join('') + '</div>';
       }
       return '<div class="proj' + (p.path === S.cur ? ' on' : '') + '" data-path="' + esc(p.path) + '"><div class="name">' + esc(base(p.path)) +
-        '</div><div class="meta">' + meta + '</div>' + bar + wts + '<button class="x" data-rm="' + esc(p.path) + '" title="' + t('Remove from list', '목록에서 빼기') + '">×</button></div>';
+        '</div><div class="meta">' + meta + '</div>' + bar + wts + '<button class="x" data-rm="' + esc(p.path) + '" title="' + t('Remove from list', '목록에서 빼기') + '">' + ic('x', 's') + '</button></div>';
     }).join('');
   }
 
@@ -212,14 +218,14 @@
     var chips = '';
     if (s) {
       var up = s.services.filter(function (v) { return v.up; }).length;
-      chips = '<div class="chips">' + (s.repo.branch ? '<span class="chip">⎇ <b>' + esc(s.repo.branch) + '</b></span>' : '') +
+      chips = '<div class="chips">' + (s.repo.branch ? '<span class="chip">' + ic('git-branch', 's') + '<b>' + esc(s.repo.branch) + '</b></span>' : '') +
         '<span class="chip">' + t('setup', '세팅') + ' <b>' + s.setup.filter(function (c) { return c.ok; }).length + '/' + s.setup.length + '</b></span>' +
         '<span class="chip">' + t('tasks', '작업') + ' <b>' + s.tasks.length + '</b></span>' +
         '<span class="chip">worktree <b>' + s.worktrees.length + '</b></span>' +
         (s.services.length ? '<span class="chip">' + t('up', '실행 중') + ' <b>' + up + '/' + s.services.length + '</b></span>' : '') +
         (s.repo.devkit ? '' : '<span class="chip">' + t('no .devkit', '.devkit 없음') + '</span>') + '<span class="chip">' + t('read-only', '읽기 전용') + '</span></div>';
     }
-    el('top').innerHTML = '<h1 data-tauri-drag-region>devkit · ' + esc(base(S.cur)) + '</h1><button class="wide" id="wide" title="' + t('Wider panel', '넓게 보기') + '">⤢</button><span class="path">' + esc(S.cur) + '</span>' + chips +
+    el('top').innerHTML = '<h1 data-tauri-drag-region><span class="k">devkit /</span> ' + esc(base(S.cur)) + '</h1><button class="wide" id="wide" title="' + t('Wider panel', '넓게 보기') + '">' + ic(document.body.classList.contains('widepanel') ? 'minimize-2' : 'maximize-2') + '</button><span class="path">' + esc(S.cur) + '</span>' + chips +
       (err ? '<div style="color:var(--red);width:100%">' + esc(err) + '</div>' : '');
   }
 
@@ -257,7 +263,7 @@
     var html = '', group = null;
     its.forEach(function (i) {
       if (i.group && i.group !== group) { group = i.group; html += '<div class="group">' + esc(GROUP[group] || group) + '</div>'; }
-      html += '<div class="row' + (i.key === key ? ' on' : '') + '" data-key="' + esc(i.key) + '">' + i.html + '</div>';
+      html += '<div class="row' + (i.cls ? ' ' + i.cls : '') + (i.key === key ? ' on' : '') + '" data-key="' + esc(i.key) + '">' + i.html + '</div>';
     });
     if (!its.length) html = '<div class="none">' + emptyHint() + '</div>';
     if (html !== S.listHtml) {
@@ -341,7 +347,7 @@
       h += '<h2 class="title">' + esc(base(d.path)) + (d.current ? ' <span class="chip">' + t('this checkout', '현재 위치') + '</span>' : '') + '</h2><div class="loc">' + esc(d.path) + '</div>' +
         '<div class="kv"><div>branch</div><div>' + esc(d.branch || '-') + '</div><div>HEAD</div><div>' + esc(d.head) + '</div><div>' + t('changes', '변경') + '</div><div>' +
         (d.changes == null ? t('folder missing (git worktree prune)', '폴더 없음 (git worktree prune)') : d.changes) + '</div></div>' +
-        (d.changes == null ? '' : '<button class="btn-claude" data-claude="' + esc(d.path) + '">▶ ' + t('Start Claude in this worktree', '이 worktree에서 Claude 시작') + '</button>');
+        (d.changes == null ? '' : '<button class="btn-claude" data-claude="' + esc(d.path) + '">' + ic('sparkles') + ' ' + t('Start Claude in this worktree', '이 worktree에서 Claude 시작') + '</button>');
     } else if (it.kind === 'svc') {
       h += '<h2 class="title">' + esc(d.instance + '/' + d.name) + '</h2><div class="sub"><span class="chip" style="color:' + (d.up ? 'var(--green)' : 'var(--gray)') + '">' +
         (d.up ? t('running', '실행 중') : t('stopped', '멈춤')) + '</span></div><div class="kv"><div>mode</div><div>' + esc(d.mode || '-') + '</div><div>port</div><div>' + (d.port || '-') +
@@ -364,7 +370,8 @@
   }
 
   function pick() { invoke('pick_folder').then(function (p) { if (p) addPath(p); }); }
-  el('add').textContent = '+ ' + t('Add project', '프로젝트 추가');
+  el('add').innerHTML = ic('folder-plus') + t('Add project', '프로젝트 추가');
+  el('sectProjects').textContent = t('Projects', '프로젝트');
   el('add').addEventListener('click', pick);
   el('empty').innerHTML = '<div class="drop"><div style="font-size:15px;color:var(--text);margin-bottom:6px">' + t('Add a repository', '저장소를 추가하세요') + '</div>' +
     t('Drop a project folder here or pick one. Worktrees resolve to their main repo.', '프로젝트 폴더를 여기에 끌어다 놓거나 선택하세요. worktree 는 메인 저장소로 묶입니다.') +
@@ -409,9 +416,69 @@
     var row = el('list').querySelector('.row.on');
     if (row) row.scrollIntoView({ block: 'nearest' });
   }
+  // Zoom: the whole webview scales natively (xterm re-measures and the PTY gets the new size).
+  var ZOOMS = [0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.35, 1.5, 1.75, 2];
+  var zoom = +localStorage.getItem('kd.zoom') || 1;
+  function zoomStep(dir) {
+    var i = 0;
+    for (var k = 0; k < ZOOMS.length; k++) if (Math.abs(ZOOMS[k] - zoom) < Math.abs(ZOOMS[i] - zoom)) i = k;
+    return ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + dir))];
+  }
+  var toastTimer = 0;
+  function toast(msg) {
+    var b = el('toast'); b.textContent = msg; b.classList.add('on');
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { b.classList.remove('on'); }, 900);
+  }
+  function setZoom(z, quiet) {
+    zoom = z; localStorage.setItem('kd.zoom', String(z));
+    try { T.webview.getCurrentWebview().setZoom(z); } catch (e) { document.body.style.zoom = z; }
+    if (!quiet) toast(Math.round(z * 100) + '%');
+    setTimeout(window.kitTerm.fit, 80);
+  }
+  if (zoom !== 1) setZoom(zoom, true);
+
+  // Themes: tokens only (style.css). The terminal picks up the new colors too.
+  var THEMES = [
+    ['graphite', 'Graphite', t('Zed-like slate', 'Zed 계열 슬레이트'), '#18191b', '#0090ff'],
+    ['ink', 'Ink', t('Orca / Linear near-black', 'Orca·Linear 계열 블랙'), '#111111', '#eeeeee'],
+    ['phosphor', 'Phosphor', t('herdr-like terminal mono', 'herdr 계열 터미널 모노'), '#111210', '#bdee63'],
+    ['midnight', 'Midnight', t('previous look', '이전 모습'), '#0f1320', '#5b9cff']
+  ];
+  function setTheme(name) {
+    document.documentElement.dataset.theme = name; localStorage.setItem('kd.theme', name);
+    window.kitTerm.retheme(); renderThemeBtn();
+  }
+  function renderThemeBtn() {
+    var cur = document.documentElement.dataset.theme;
+    el('theme').innerHTML = ic('palette'); el('theme').title = t('Theme', '테마') + ': ' + cur;
+  }
+  function closeMenu() { var m = document.querySelector('.menu'); if (m) m.remove(); }
+  el('theme').addEventListener('click', function (e) {
+    e.stopPropagation();
+    if (document.querySelector('.menu')) return closeMenu();
+    var cur = document.documentElement.dataset.theme, r = el('theme').getBoundingClientRect();
+    var m = document.createElement('div');
+    m.className = 'menu';
+    m.innerHTML = THEMES.map(function (x) {
+      return '<button data-theme-pick="' + x[0] + '" class="' + (x[0] === cur ? 'on' : '') + '"><span class="sw" style="background:linear-gradient(135deg,' + x[3] + ' 55%,' + x[4] + ' 55%)"></span>' + x[1] + '<span class="tip">' + x[2] + '</span></button>';
+    }).join('');
+    document.body.appendChild(m);
+    m.style.left = r.left + 'px'; m.style.top = (r.top - m.offsetHeight - 6) + 'px';
+  });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-theme-pick]');
+    if (b) setTheme(b.getAttribute('data-theme-pick'));
+    if (!e.target.closest || !e.target.closest('#theme')) closeMenu();
+  });
+  renderThemeBtn();
+
   function togglePanel() { document.body.classList.toggle('nopanel'); setTimeout(window.kitTerm.fit, 50); }
   document.addEventListener('keydown', function (e) {
     var meta = e.metaKey || e.ctrlKey;
+    if (meta && !e.altKey && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '_' || e.key === '0')) {
+      e.preventDefault(); e.stopPropagation();
+      setZoom(e.key === '0' ? 1 : zoomStep(e.key === '-' || e.key === '_' ? -1 : 1)); return;
+    }
     if (meta && S.cur) {
       var k = e.key.toLowerCase();
       if (k === 't') { e.preventDefault(); e.stopPropagation(); window.kitTerm.open(S.cur, S.cur, e.shiftKey ? null : 'claude'); renderSide(); return; }
@@ -435,9 +502,10 @@
     else if (e.key === '/') { e.preventDefault(); el('q').focus(); }
     else if (e.key === 'Escape') { S.filter = ''; S.stage = null; if (el('q')) el('q').value = ''; render(); }
   }, true);
-  el('newClaude').textContent = '▶ Claude';
+  el('newClaude').innerHTML = ic('sparkles') + 'Claude';
   el('newClaude').title = '⌘T';
-  el('newShell').textContent = '+ ' + t('Shell', '셸');
+  el('newShell').innerHTML = ic('terminal') + t('Shell', '셸');
+  el('togglePanel').innerHTML = ic('panel-right');
   el('newShell').title = '⇧⌘T';
   el('newClaude').addEventListener('click', function () { if (S.cur) { window.kitTerm.open(S.cur, S.cur, 'claude'); renderSide(); } });
   el('newShell').addEventListener('click', function () { if (S.cur) { window.kitTerm.open(S.cur, S.cur, null); renderSide(); } });
@@ -449,7 +517,7 @@
     if (cl) { window.kitTerm.open(S.cur, cl.getAttribute('data-claude'), 'claude', base(cl.getAttribute('data-claude'))); renderSide(); }
   });
   el('top').addEventListener('click', function (e) {
-    if (e.target.closest('#wide')) { document.body.classList.toggle('widepanel'); setTimeout(window.kitTerm.fit, 50); }
+    if (e.target.closest('#wide')) { document.body.classList.toggle('widepanel'); renderTop(); setTimeout(window.kitTerm.fit, 50); }
   });
   function drag(handle, onMove) {
     handle.addEventListener('mousedown', function (e) {

@@ -9,11 +9,18 @@
   function base(p) { var a = String(p).split(/[\\/]/); return a[a.length - 1] || p; }
   function esc(s) { return window.kitMd.esc(s); }
 
-  var THEME = {
-    background: '#0b0f1a', foreground: '#dbe2f1', cursor: '#5b9cff', cursorAccent: '#0b0f1a', selectionBackground: '#2a3a63',
+  var ANSI = {
     black: '#1b2133', red: '#f0616d', green: '#3fca7a', yellow: '#e5b93a', blue: '#5b9cff', magenta: '#b48cff', cyan: '#34c3d6', white: '#dbe2f1',
     brightBlack: '#5b6680', brightRed: '#ff7b86', brightGreen: '#5fe39a', brightYellow: '#f5cd57', brightBlue: '#7fb2ff', brightMagenta: '#c9a8ff', brightCyan: '#5fd8e8', brightWhite: '#ffffff'
   };
+  // Background, text, cursor and selection follow the app theme (CSS tokens in style.css).
+  function css(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+  function theme() {
+    var o = {}; for (var k in ANSI) o[k] = ANSI[k];
+    o.background = css('--term-bg'); o.foreground = css('--term-fg'); o.cursor = css('--accent'); o.cursorAccent = css('--term-bg'); o.selectionBackground = css('--term-sel');
+    return o;
+  }
+  function font() { return css('--term-font'); }
   var sessions = [];
   var active = {};
   var project = null;
@@ -42,8 +49,8 @@
     el.className = 'term';
     document.getElementById('terms').appendChild(el);
     var term = new window.Terminal({
-      fontFamily: 'Menlo, "SF Mono", Consolas, "D2Coding", "Apple SD Gothic Neo", "Malgun Gothic", monospace',
-      fontSize: 13, lineHeight: 1.15, theme: THEME, cursorBlink: true, scrollback: 10000, allowProposedApi: true,
+      fontFamily: font(),
+      fontSize: 12, lineHeight: 1.2, theme: theme(), cursorBlink: true, scrollback: 10000, allowProposedApi: true,
       macOptionIsMeta: true
     });
     var fit = new window.FitAddon.FitAddon();
@@ -84,15 +91,15 @@
     var list = mine();
     document.getElementById('ttabs').innerHTML = list.map(function (s) {
       return '<div class="ttab' + (s.uid === active[project] ? ' on' : '') + (s.alive ? '' : ' dead') + '" data-uid="' + s.uid + '" title="' + esc(s.cwd) + '">' +
-        '<span class="dot" style="background:' + (s.alive ? (s.cmd ? 'var(--accent)' : 'var(--green)') : 'var(--gray)') + '"></span>' + esc(s.title) +
-        '<button class="tx" data-close="' + s.uid + '" title="⌘W">×</button></div>';
+        window.kitIc(s.cmd ? 'sparkles' : 'terminal', 's') + '<span class="dot" style="background:' + (s.alive ? 'var(--green)' : 'var(--gray)') + '"></span>' + esc(s.title) +
+        '<button class="tx" data-close="' + s.uid + '" title="⌘W">' + window.kitIc('x', 's') + '</button></div>';
     }).join('');
     var empty = document.getElementById('tempty');
     empty.hidden = !project || list.length > 0;
     if (!empty.hidden) {
       empty.innerHTML = '<h2>' + esc(base(project)) + '</h2><div>' + t('Start a session in this project', '이 프로젝트에서 세션을 시작하세요') + '</div>' +
-        '<div class="row2"><button class="primary" data-start="claude">▶ Claude</button><button data-start="">' + t('Shell', '셸') + '</button></div>' +
-        '<div class="keys">⌘T Claude · ⇧⌘T ' + t('shell', '셸') + ' · ⌘W ' + t('close', '닫기') + ' · ⌘B ' + t('devkit panel', 'devkit 패널') + '</div>';
+        '<div class="row2"><button class="primary" data-start="claude">' + window.kitIc('sparkles') + 'Claude</button><button data-start="">' + window.kitIc('terminal') + t('Shell', '셸') + '</button></div>' +
+        '<div class="keys"><span><kbd>⌘T</kbd>Claude</span><span><kbd>⇧⌘T</kbd>' + t('shell', '셸') + '</span><span><kbd>⌘B</kbd>' + t('panel', '패널') + '</span><span><kbd>⌘ +/−</kbd>' + t('zoom', '확대') + '</span></div>';
     }
   }
 
@@ -130,6 +137,11 @@
       for (var k = 0; k < list.length; k++) if (list[k].uid === active[project]) i = k;
       show(list[(i + dir + list.length) % list.length]);
     },
-    fit: fitActive
+    fit: fitActive,
+    retheme: function () {
+      var th = theme(), f = font();
+      sessions.forEach(function (s) { s.term.options.theme = th; s.term.options.fontFamily = f; });
+      (document.fonts ? document.fonts.ready : Promise.resolve()).then(fitActive);
+    }
   };
 })();

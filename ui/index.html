@@ -1,19 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="graphite">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>kitdeck</title>
   <link rel="stylesheet" href="vendor/xterm.css" />
   <link rel="stylesheet" href="style.css" />
+  <script>document.documentElement.dataset.theme = localStorage.getItem("kd.theme") || "graphite";</script>
 </head>
 <body>
   <div id="app">
     <aside id="side">
       <div class="drag" data-tauri-drag-region></div>
       <div class="brand" data-tauri-drag-region><span class="logo"></span>kitdeck</div>
+      <div class="sect" id="sectProjects"></div>
       <div id="projects"></div>
-      <button id="add" class="add"></button>
+      <div class="foot"><button id="add" class="add"></button><button id="theme" class="ibtn"></button></div>
     </aside>
     <main id="center">
       <div id="termbar" data-tauri-drag-region>
@@ -21,7 +23,7 @@
         <div class="tact">
           <button id="newClaude" class="tbtn primary"></button>
           <button id="newShell" class="tbtn"></button>
-          <button id="togglePanel" class="tbtn icon" title="⌘B">◧</button>
+          <button id="togglePanel" class="tbtn icon" title="⌘B"></button>
         </div>
       </div>
       <div id="terms"></div>
@@ -38,6 +40,8 @@
     </section>
     <div id="empty" hidden></div>
   </div>
+  <div id="toast" class="toast"></div>
+  <script src="vendor/icons.js"></script>
   <script src="vendor/xterm.js"></script>
   <script src="vendor/addon-fit.js"></script>
   <script src="md.js"></script>

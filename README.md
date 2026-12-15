@@ -29,9 +29,14 @@ Add a project with **+ 프로젝트 추가 / Add project** or by dropping a fold
 | `⇧⌘T` | new shell |
 | `⌘W` | close the session |
 | `⇧⌘]` `⇧⌘[` | next / previous session |
-| `⌘B` | show or hide the devkit panel (⤢ widens it; drag its edge to resize) |
+| `⌘B` | show or hide the devkit panel (the corner button widens it; drag its edge to resize) |
+| `⌘+` `⌘-` `⌘0` | zoom the whole window in, out, back to 100% (the UI is compact at 100%; the level is remembered) |
 | `⌘R` | refresh the panel now (files every 2 s, Git every 15 s, other projects every 30 s) |
 | `1`-`4` `↑`/`↓` `/` | panel tabs, move, filter — when the panel has focus |
+
+Themes: the palette button at the bottom left switches between Graphite (Zed-like slate, default), Ink (Orca / Linear near-black), Phosphor (herdr-like terminal mono) and Midnight (the earlier look). Themes only swap color and shape tokens in `ui/style.css`; the terminal follows them.
+
+The Rules tab draws the docs as the tree Claude reads: from `CLAUDE.md` down the links each doc makes. Docs no router path reaches are listed apart.
 
 The UI is Korean when the system language is Korean, English otherwise. Closing the app ends its sessions.
 
@@ -74,7 +79,7 @@ This repo is also a Claude Code plugin with one skill, `kitdeck`, that teaches C
 | `core/` | `kitdeck-core`: the scanner (tests live here) |
 | `cli/` | `kitdeck --json` |
 | `app/` | Tauri shell: `scan`, `read_text` (files under a project only), project list, folder picker; `pty.rs` terminal sessions |
-| `ui/` | the window: plain HTML, CSS and JS; `npm run vendor` copies xterm.js into `ui/vendor` |
+| `ui/` | the window: plain HTML, CSS and JS; `npm run vendor` copies into `ui/vendor` xterm.js (MIT), Pretendard and Geist Mono fonts (OFL-1.1) and the Lucide icons used (ISC). Nothing loads from the network |
 | `skills/kitdeck` | Claude skill |
 
 ## Develop
