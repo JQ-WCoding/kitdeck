@@ -385,7 +385,7 @@
   // Which devkit step left which trace: the task row's stage comes from these, newest step wins.
   // The devkit steps of an analysis and the record each leaves; a step not taken is quiet, not an error.
   function flow(d) {
-    function last(kinds) { return d.runs.filter(function (r) { return kinds.indexOf(r.kind) >= 0 && r.known; }).pop(); }
+    function last(kinds) { return d.runs.filter(function (r) { return kinds.indexOf(r.kind) >= 0 && r.known; }).sort(function (a, b) { return (a.finished_at || '').localeCompare(b.finished_at || ''); }).pop(); }
     var ck = last(['checks']), vf = last(['verifier']), hs = last(['runtime', 'db']);
     var doneV = d.stage === 'done' ? 'done' : d.stage === 'verified' ? (d.stale ? 'again' : 'FAIL') : 'no';
     var steps = [
