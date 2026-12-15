@@ -276,3 +276,28 @@ body.dragging #empty .drop, body.dragging #side { outline: 2px dashed var(--acce
 #preview h2.mono { font-family: var(--mono); font-size: 13px; }
 #preview p.desc { margin: 4px 0; color: var(--muted); font-size: var(--fs-s); line-height: 1.55; }
 .hint .runbtn { margin-left: 6px; vertical-align: middle; }
+
+/* action buttons (each opens its own Claude session) */
+.actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.act { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border: 1px solid var(--primary-line); background: color-mix(in srgb, var(--primary-bg) 14%, transparent); color: var(--text); border-radius: var(--r); font-size: var(--fs-xs); }
+.act svg { color: var(--accent); }
+.act:hover { background: var(--primary-bg); color: var(--primary-fg); }
+.act:hover svg { color: inherit; }
+.act.warn { border-color: var(--line); background: none; color: var(--muted); }
+.act.warn svg { color: var(--yellow); }
+.act.warn:hover { border-color: var(--yellow); color: var(--text); background: color-mix(in srgb, var(--yellow) 12%, transparent); }
+.runbox .act { height: 26px; font-size: var(--fs-s); flex: none; }
+.taskact { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: var(--fs-xs); color: var(--dim); }
+.kind { font-size: var(--fs-xs); color: var(--violet); border: 1px solid color-mix(in srgb, var(--violet) 40%, transparent); border-radius: 3px; padding: 0 4px; margin-left: 2px; }
+
+/* task flow: which devkit step left which record */
+.flow { display: grid; grid-template-columns: repeat(6, 1fr); margin: 4px 0 12px; }
+.fs { position: relative; display: flex; flex-direction: column; align-items: center; gap: 1px; padding-top: 14px; text-align: center; min-width: 0; }
+.fs i { position: absolute; top: 3px; left: 50%; width: 9px; height: 9px; margin-left: -4px; border-radius: 50%; border: 2px solid var(--fc); background: var(--bg); z-index: 1; box-sizing: border-box; }
+.fs.on i { background: var(--fc); }
+.fs::before { content: ""; position: absolute; top: 7px; left: 0; right: 0; border-top: 1px solid var(--line); }
+.fs:first-child::before { left: 50%; } .fs:last-child::before { right: 50%; }
+.fs b { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
+.fs.on b { color: var(--text); }
+.fs span { font-family: var(--mono); font-size: 9.5px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; max-width: 100%; white-space: nowrap; }
+.fs em { font-style: normal; font-family: var(--mono); font-size: 9.5px; color: var(--fc); font-weight: 700; }

@@ -1,4 +1,4 @@
-// kitdeck UI. Read-only: it asks the Rust side for snapshots and file text; the only thing it
+// kitdeck UI. It asks the Rust side for snapshots and file text; besides archiving a task on request, the only thing it
 // saves is the project list (app config folder).
 (function () {
   'use strict';
@@ -148,7 +148,7 @@
           '<span class="tg">' + guides.map(function (g) { return '<i class="' + g + '"></i>'; }).join('') +
           '<i class="me' + (r.kids && !f && !folded ? ' kids' : '') + '" style="--c:' + (DOCCOLOR[d.group] || 'var(--dim)') + '"></i></span>' +
           '<div class="body"><div class="doctitle">' + (r.kids && !f ? '<span class="fold' + (folded ? '' : ' open') + '" data-fold="d|' + esc(d.path) + '">' + ic('chevron-right', 's') + '</span>' : '') +
-          esc(d.title || d.name) + (folded ? ' <span class="more">+' + countUnder(r, d) + '</span>' : '') + '</div>' +
+          esc(d.title || d.name) + (d.group === 'skill' ? ' <span class="kind">' + t('skill', '스킬') + '</span>' : d.group === 'agent' ? ' <span class="kind">' + t('agent', '에이전트') + '</span>' : '') + (folded ? ' <span class="more">+' + countUnder(r, d) + '</span>' : '') + '</div>' +
           '<div class="docpath">' + esc(relPath(d.path)) + (d.summary ? ' · ' + esc(d.summary) : '') + '</div></div>' +
           '<div class="side links" title="' + t('links to', '연결한 문서') + '">' + (d.links.length ? d.links.length + ' →' : '') + '</div>' });
       });
@@ -188,8 +188,7 @@
         var lab = (CHECK[c.id] || [c.id])[0];
         if (!keep(lab)) return;
         out.push({ key: 'c:' + c.id, kind: 'chk', d: c, group: 'chk', html: '<span style="color:' + (c.ok ? 'var(--green)' : 'var(--dim)') + ';width:14px">' + (c.ok ? '✓' : '○') + '</span>' +
-          '<div class="t2" style="color:var(--text)">' + esc(lab) + '</div><div class="side">' + esc(c.detail || '') +
-          (CHECK[c.id] && CHECK[c.id][1].charAt(0) === '/' ? runBtn(CHECK[c.id][1], c.ok ? '' : t('Set up', '세팅하기')) : '') + '</div>' });
+          '<div class="t2" style="color:var(--text)">' + esc(lab) + '</div><div class="side">' + esc(c.detail || '') + '</div>' });
       });
       s.loose_runs.forEach(function (r) {
         out.push({ key: 'r:' + r.path, kind: 'run', d: r, group: 'run', html: '<span class="dot" style="background:var(--dim)"></span><div class="t1">' + esc(r.kind) + '</div><div class="side">' + verdict(r.verdict) + when(r.finished_at) + '</div>' });
@@ -276,7 +275,7 @@
         '<span class="chip">' + t('tasks', '작업') + ' <b>' + s.tasks.length + '</b></span>' +
         '<span class="chip">worktree <b>' + s.worktrees.length + '</b></span>' +
         (s.services.length ? '<span class="chip">' + t('up', '실행 중') + ' <b>' + up + '/' + s.services.length + '</b></span>' : '') +
-        (s.repo.devkit ? '' : '<span class="chip">' + t('no .devkit', '.devkit 없음') + '</span>') + '<span class="chip">' + t('read-only', '읽기 전용') + '</span></div>';
+        (s.repo.devkit ? '' : '<span class="chip">' + t('no .devkit', '.devkit 없음') + '</span>') + '</div>';
     }
     el('top').innerHTML = '<h1 data-tauri-drag-region><span class="k">devkit /</span> ' + esc(base(S.cur)) + '</h1><button class="wide" id="wide" title="' + t('Wider panel', '넓게 보기') + '">' + ic(document.body.classList.contains('widepanel') ? 'minimize-2' : 'maximize-2') + '</button><span class="path">' + esc(S.cur) + '</span>' + chips +
       (err ? '<div style="color:var(--red);width:100%">' + esc(err) + '</div>' : '');
@@ -292,13 +291,71 @@
     }).join('');
   }
 
+  // Action buttons sit apart from the reference lists. Each one starts its own Claude session
+  // (a new terminal tab running claude '<command>'), so the session you work in stays as it is.
+  var DONE_DAYS = 14;
+  function oldDone(s) {
+    var cut = Date.now() / 1000 - DONE_DAYS * 86400;
+    return s.tasks.filter(function (x) { return (x.stage === 'verified' || x.stage === 'human_verified') && x.updated < cut; });
+  }
+  function actBtn(cmd, label, icon) {
+    return '<button class="act" data-act="' + esc(cmd) + '" title="' + esc(t('New Claude session: ', '새 Claude 세션: ') + cmd) + '">' + ic(icon || 'play', 's') + esc(label) + '</button>';
+  }
+  // Which devkit step left which trace: the task row's stage comes from these, newest step wins.
+  function flow(d) {
+    function run(kinds, byUser) { return d.runs.filter(function (r) { return kinds.indexOf(r.kind) >= 0 && r.known && (!byUser || r.by === 'user'); }).pop(); }
+    var ck = run(['checks']), vf = run(['verifier']), hu = run(['runtime', 'db'], true);
+    var steps = [
+      [t('Analyze', '분석'), 'devkit:analyze', d.doc ? 'ok' : 'no', 'analysis.md'],
+      [t('Approve', '승인'), 'devkit:analyze', d.approved ? (d.edited_after_approval ? 'warn' : 'ok') : 'no', 'analysis.approved.md'],
+      [t('Build', '개발'), 'devkit:develop', 'na', t('leaves no record', '기록 없음')],
+      [t('Check', '점검'), 'devkit:check', ck ? ck.verdict : 'no', 'checks'],
+      [t('Verify', '검증'), 'devkit:verifier', vf ? vf.verdict : 'no', 'verifier'],
+      [t('By hand', '사람 확인'), 'devkit:run-app', hu ? hu.verdict : 'no', 'runtime / db --by user']
+    ];
+    var col = { ok: 'var(--green)', PASS: 'var(--green)', warn: 'var(--violet)', PARTIAL: 'var(--yellow)', FAIL: 'var(--red)', na: 'var(--dim)', no: 'var(--line)' };
+    return '<div class="flow">' + steps.map(function (st) {
+      var c = col[st[2]] || 'var(--gray)', on = st[2] !== 'no' && st[2] !== 'na';
+      return '<div class="fs' + (on ? ' on' : '') + '" style="--fc:' + c + '" title="' + esc(st[1] + ' → ' + st[3]) + '"><i></i><b>' + esc(st[0]) + '</b><span>' + esc(st[1].replace('devkit:', '')) + '</span>' +
+        (st[2] === 'PARTIAL' || st[2] === 'FAIL' || st[2] === 'PASS' ? '<em>' + (st[2] === 'PARTIAL' ? 'PART' : st[2]) + '</em>' : '') + '</div>';
+    }).join('') + '</div>';
+  }
+  function renderActions(s) {
+    var a = el('actions'), html = '';
+    if (s && S.tab === 'setup') {
+      var seen = {};
+      s.setup.forEach(function (c) {
+        var cmd = (CHECK[c.id] || [])[1];
+        if (c.ok || !cmd || cmd.charAt(0) !== '/' || seen[cmd]) return;
+        seen[cmd] = 1;
+        html += actBtn(cmd, (CHECK[c.id] || [c.id])[0] + ' ' + t('set up', '세팅'), 'settings');
+      });
+      html += actBtn('/devkit:setup', t('Review setup', '세팅 다시 보기'), 'refresh-cw');
+    } else if (s && S.tab === 'run') {
+      html += actBtn('/devkit:run-app up', t('Start app', '앱 띄우기'), 'play') + actBtn('/devkit:run-app status', t('Status', '상태'), 'server') + actBtn('/devkit:run-app down', t('Stop app', '앱 멈추기'), 'x');
+    } else if (s && S.tab === 'tasks') {
+      var old = oldDone(s);
+      html += actBtn('/devkit:analyze', t('New task', '새 작업 분석'), 'sparkles');
+      if (old.length) html += '<button class="act warn" data-archive-old="1" title="' + esc(t('Moves to .devkit/archive', '.devkit/archive 로 옮깁니다')) + '">' + ic('folder-plus', 's') +
+        (S.armOld ? t('Click again to archive ', '한 번 더 누르면 보관: ') + old.length : t('Archive finished (14d+) ', '끝난 작업 정리 (14일+) ') + old.length) + '</button>';
+    }
+    if (a.innerHTML !== html) a.innerHTML = html;
+    a.style.display = html ? '' : 'none';
+  }
+  function archive(ids) {
+    return invoke('archive_tasks', { root: S.cur, ids: ids }).then(function (n) {
+      toast(t('Archived ', '보관함으로 옮김: ') + n); refresh(S.cur, true);
+    }, function (e) { toast(String(e)); });
+  }
+
   function renderFilters() {
     var tools = el('tools');
     if (!el('q')) {
-      tools.innerHTML = '<input id="q" placeholder="' + t('Filter  ( / )', '찾기  ( / )') + '" spellcheck="false" /><div class="filters" id="filters"></div>';
+      tools.innerHTML = '<input id="q" placeholder="' + t('Filter  ( / )', '찾기  ( / )') + '" spellcheck="false" /><div class="filters" id="filters"></div><div class="actions" id="actions"></div>';
       el('q').addEventListener('input', function (e) { S.filter = e.target.value; renderList(); renderPreview(); });
     }
     var s = snap(), f = el('filters');
+    renderActions(s);
     if (S.tab !== 'tasks' || !s) { f.innerHTML = ''; f.style.display = 'none'; return; }
     f.style.display = '';
     var html = '<button data-stage="" class="' + (S.stage ? '' : 'on') + '">' + t('All', '전체') + ' ' + s.tasks.length + '</button>';
@@ -386,7 +443,8 @@
         (d.approved ? '<span class="chip">' + t('approved copy', '승인본 있음') + '</span>' : '') +
         (d.edited_after_approval ? '<span class="chip" style="color:var(--violet)">✎ ' + t('edited after approval', '승인 후 수정됨') + '</span>' : '') +
         (d.open_questions ? '<span class="chip" style="color:var(--yellow)">' + t('open questions', '확인 필요') + ' ' + d.open_questions + '</span>' : '') +
-        '<span class="chip">' + age(d.updated) + '</span></div><div class="loc">' + esc(d.path) + '</div>';
+        '<span class="chip">' + age(d.updated) + '</span></div><div class="loc">' + esc(d.path) + '</div>' + flow(d) +
+        '<div class="taskact"><button class="act warn" data-archive="' + esc(d.id) + '">' + ic('folder-plus', 's') + (S.armTask === d.id ? t('Click again to archive', '한 번 더 누르면 보관') : t('Archive', '보관')) + '</button><span>' + t('moves to .devkit/archive', '.devkit/archive 로 옮김') + '</span></div>';
       if (d.runs.length) {
         h += '<table class="runs">' + d.runs.map(function (r) {
           return '<tr><td class="k">' + esc(r.kind) + '</td><td>' + verdict(r.verdict) + '</td><td class="m">' + esc((r.branch || '') + ' ' + (r.commit || '')) + '<br>' + esc(when(r.finished_at)) + '</td><td>' +
@@ -418,15 +476,14 @@
       h += '<h2 class="title mono">' + esc(it.cmd) + '</h2><div class="sub">' + (it.proj ? '<span class="chip">' + t('project skill', '프로젝트 스킬') + '</span>' : '<span class="chip">devkit ' + esc(PLUGIN ? PLUGIN.version : '') + '</span>') +
         (d.user_only ? '<span class="chip" style="color:var(--yellow)">' + t('only when you invoke it', '직접 호출할 때만') + '</span>' : '') + '</div>' +
         '<p class="desc">' + esc(d.description || '') + '</p>' +
-        '<div class="runbox">' + runBtn(it.cmd + ' ', t('Type into Claude', 'Claude에 입력')) +
+        '<div class="runbox">' + runBtn(it.cmd + ' ', t('Type into Claude', 'Claude에 입력')) + actBtn(it.cmd, t('Own session', '새 세션에서 실행')) +
         '<span>' + (d.hint ? '<code>' + esc(it.cmd + ' ' + d.hint) + '</code>' : '') + '<em>' + t('Arguments, then Enter, are yours to add.', '인자를 붙이고 Enter는 직접 누릅니다.') + '</em></span></div>' +
         '<div class="loc">' + esc(d.path || '') + '</div><div class="md" id="doc"></div>';
     } else if (it.kind === 'chk') {
       var c = CHECK[d.id] || [d.id, ''];
       h += '<h2 class="title">' + esc(c[0]) + '</h2><div class="sub"><span class="chip" style="color:' + (d.ok ? 'var(--green)' : 'var(--dim)') + '">' + (d.ok ? t('present', '있음') : t('missing', '없음')) + '</span>' +
         (d.detail ? '<span class="chip">' + esc(d.detail) + '</span>' : '') + '</div>' + (d.path ? '<div class="loc">' + esc(d.path) + '</div>' : '') +
-        '<div class="hint">' + (d.ok ? t('Set up by', '이 항목을 만드는 곳') : t('To set it up', '세팅하려면')) + ' → <code>' + esc(c[1]) + '</code>' +
-        (c[1].charAt(0) === '/' ? ' ' + runBtn(c[1] + ' ', t('Type into Claude', 'Claude에 입력')) : '') + '</div>';
+        '<div class="hint">' + (d.ok ? t('Set up by', '이 항목을 만드는 곳') : t('To set it up', '세팅하려면')) + ' → <code>' + esc(c[1]) + '</code>' + '</div>';
     } else if (it.kind === 'run') {
       h += '<h2 class="title">' + esc(d.kind) + ' ' + verdict(d.verdict) + '</h2><div class="loc">' + esc(d.path) + '</div><pre class="log" id="raw"></pre>';
     }
@@ -460,6 +517,24 @@
     var pr = e.target.closest('.proj');
     if (pr) select(pr.getAttribute('data-path'));
   });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-act],[data-archive],[data-archive-old]');
+    if (!b || !S.cur) return;
+    e.preventDefault(); e.stopPropagation();
+    if (b.hasAttribute('data-act')) {
+      var cmd = b.getAttribute('data-act');
+      window.kitTerm.open(S.cur, S.cur, "claude '" + cmd.replace(/'/g, '') + "'", cmd.replace('/devkit:', ''));
+      toast(t('New session: ', '새 세션: ') + cmd); renderSide(); return;
+    }
+    if (b.hasAttribute('data-archive')) {
+      var id = b.getAttribute('data-archive');
+      if (S.armTask !== id) { S.armTask = id; S.prevKey = ''; renderPreview(); return; }
+      S.armTask = null; archive([id]); return;
+    }
+    var s = snap();
+    if (!S.armOld) { S.armOld = true; renderActions(s); setTimeout(function () { S.armOld = false; renderActions(snap()); }, 4000); return; }
+    S.armOld = false; archive(oldDone(s).map(function (x) { return x.id; }));
+  }, true);
   // Run buttons type the command into this project's Claude session (a new one if none); Enter stays with the user.
   document.addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('[data-run]');

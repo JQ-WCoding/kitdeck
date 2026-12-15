@@ -6,7 +6,9 @@ A desktop workspace for running Claude Code across your repositories, with each 
 - **Terminal (center)** — tabs of real shells per project; **▶ Claude** opens your login shell in the project and runs `claude`; sessions keep running while you switch projects
 - **devkit panel (right)** — Tasks (stage, latest check/verifier verdicts, open questions, rendered analysis doc), Rules, Worktrees · Run (run-app services and live logs), Setup (what is missing and which devkit skill sets it up)
 
-kitdeck itself never writes to a repo: the panel reads files, runs `git --no-optional-locks` and probes local ports, and the app writes only its own project list. The terminal runs what you type there.
+The panel only reads: files, `git --no-optional-locks` and local ports. The one write to a repo is Archive on the Tasks tab, which moves `.devkit/work/<task>` to `.devkit/archive/<task>` after a second click (move it back by hand to restore). Action buttons (Setup, Run, Tasks, and "own session" on Skills) each open a new Claude terminal tab running `claude '<command>'`, so the session you work in is left alone; play buttons type into your Claude session without pressing Enter. The app also saves its project list.
+
+A task's preview shows which devkit step left which record: analyze writes `analysis.md` and, at approval, `analysis.approved.md`; develop leaves no record; check, the verifier and hands-on checks (`--by user`) write run records, and the newest one sets the stage.
 
 Built with [Tauri 2](https://tauri.app) (Rust + the OS web view) and xterm.js. macOS and Windows (PowerShell).
 

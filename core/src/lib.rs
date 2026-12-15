@@ -421,6 +421,28 @@ fn doc(group: &'static str, name: String, path: &Path) -> Doc {
     }
 }
 
+/// Moves .devkit/work/<id> to .devkit/archive/<id> (a suffix -2, -3 … when that name is taken).
+/// The only write kitdeck makes to a repo; the folder can be moved back by hand.
+pub fn archive_task(root: &Path, id: &str) -> Result<PathBuf, String> {
+    if id.is_empty() || id.starts_with('.') || id.contains(['/', '\\']) {
+        return Err(format!("not a task id: {id}"));
+    }
+    let src = root.join(".devkit/work").join(id);
+    if !src.is_dir() {
+        return Err(format!("no task folder: {id}"));
+    }
+    let dir = root.join(".devkit/archive");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut dst = dir.join(id);
+    let mut n = 2;
+    while dst.exists() {
+        dst = dir.join(format!("{id}-{n}"));
+        n += 1;
+    }
+    fs::rename(&src, &dst).map_err(|e| e.to_string())?;
+    Ok(dst)
+}
+
 /// The installed devkit Claude Code plugin and its skills (global, not per repo).
 #[derive(Serialize, Clone, Debug)]
 pub struct Plugin {
@@ -1258,6 +1280,20 @@ mod tests {
             ]
         );
         assert!(devkit_plugin_from(&f.0.join("missing.json")).is_none());
+    }
+
+    #[test]
+    fn archive_moves_the_task_folder() {
+        let f = Fixture::new("archive");
+        f.put(".devkit/work/t1/analysis.md", "# A\n");
+        f.put(".devkit/archive/t1/analysis.md", "# older\n");
+        let dst = archive_task(&f.0, "t1").unwrap();
+        assert!(dst.ends_with("t1-2") && dst.join("analysis.md").is_file());
+        assert!(!f.0.join(".devkit/work/t1").exists());
+        for bad in ["", "..", "../x", "a/b", ".hidden", "missing"] {
+            assert!(archive_task(&f.0, bad).is_err(), "{bad}");
+        }
+        assert!(Scanner::new(&f.0).scan(false).tasks.is_empty());
     }
 
     #[test]

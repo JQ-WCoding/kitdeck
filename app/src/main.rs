@@ -73,6 +73,18 @@ async fn read_skill(name: String) -> Result<String, String> {
     Ok(kitdeck_core::read_text(Path::new(&s.path)))
 }
 
+/// Moves finished tasks out of .devkit/work (see kitdeck_core::archive_task). Returns how many moved.
+#[tauri::command]
+async fn archive_tasks(root: String, ids: Vec<String>) -> Result<usize, String> {
+    let r = Path::new(&root);
+    let mut n = 0;
+    for id in &ids {
+        kitdeck_core::archive_task(r, id)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
 fn projects_file(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app
         .path()
@@ -137,7 +149,8 @@ fn main() {
             pty::pty_resize,
             pty::pty_close,
             devkit_plugin,
-            read_skill
+            read_skill,
+            archive_tasks
         ])
         .build(tauri::generate_context!())
         .expect("kitdeck failed to start");
