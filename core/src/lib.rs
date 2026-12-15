@@ -723,7 +723,11 @@ mod tests {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let p = std::env::temp_dir().join(format!("kitdeck-{name}-{}-{n}", std::process::id()));
+            // Clock resolution is microseconds on macOS; the counter keeps parallel tests apart.
+            static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let k = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p =
+                std::env::temp_dir().join(format!("kitdeck-{name}-{}-{k}-{n}", std::process::id()));
             fs::create_dir_all(&p).unwrap();
             Fixture(p)
         }

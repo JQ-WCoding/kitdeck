@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! kitdeck desktop app. Read-only toward repos: it reads files and runs read-only git through
-//! kitdeck-core. The only file it writes is its own project list in the app config folder.
+//! kitdeck desktop app. kitdeck itself never writes to repos: it reads files and runs read-only git
+//! through kitdeck-core, and writes only its own project list in the app config folder. The terminal
+//! dock (pty.rs) runs the user's shell, so what happens there is up to the user.
+
+mod pty;
 
 use kitdeck_core::{Scanner, Snapshot};
 use serde::{Deserialize, Serialize};
@@ -101,17 +104,28 @@ fn project_root(p: &Path) -> String {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Deck::default())
+        .manage(pty::Ptys::default())
         .invoke_handler(tauri::generate_handler![
             scan,
             read_text,
             load_projects,
             save_projects,
             pick_folder,
-            resolve_root
+            resolve_root,
+            pty::pty_open,
+            pty::pty_write,
+            pty::pty_resize,
+            pty::pty_close
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("kitdeck failed to start");
+    app.run(|handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            // No orphaned shells or claude sessions after the window closes.
+            handle.state::<pty::Ptys>().kill_all();
+        }
+    });
 }

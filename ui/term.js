@@ -1,0 +1,135 @@
+// Terminal sessions (xterm.js over a PTY in the Rust side). Sessions belong to a project; switching
+// projects hides them but keeps them running. Closing the app ends them.
+(function () {
+  'use strict';
+  var T = window.__TAURI__;
+  var invoke = T.core.invoke;
+  var KO = (navigator.language || '').toLowerCase().indexOf('ko') === 0;
+  function t(en, ko) { return KO ? ko : en; }
+  function base(p) { var a = String(p).split(/[\\/]/); return a[a.length - 1] || p; }
+  function esc(s) { return window.kitMd.esc(s); }
+
+  var THEME = {
+    background: '#0b0f1a', foreground: '#dbe2f1', cursor: '#5b9cff', cursorAccent: '#0b0f1a', selectionBackground: '#2a3a63',
+    black: '#1b2133', red: '#f0616d', green: '#3fca7a', yellow: '#e5b93a', blue: '#5b9cff', magenta: '#b48cff', cyan: '#34c3d6', white: '#dbe2f1',
+    brightBlack: '#5b6680', brightRed: '#ff7b86', brightGreen: '#5fe39a', brightYellow: '#f5cd57', brightBlue: '#7fb2ff', brightMagenta: '#c9a8ff', brightCyan: '#5fd8e8', brightWhite: '#ffffff'
+  };
+  var sessions = [];
+  var active = {};
+  var project = null;
+  var seq = 0;
+  var onChange = function () {};
+
+  function mine() { return sessions.filter(function (s) { return s.project === project; }); }
+  function byUid(uid) { for (var i = 0; i < sessions.length; i++) if (sessions[i].uid === uid) return sessions[i]; return null; }
+
+  function fitActive() {
+    var s = byUid(active[project]);
+    if (s) { try { s.fit.fit(); } catch (e) { /* hidden */ } }
+  }
+
+  function show(s) {
+    sessions.forEach(function (x) { x.el.classList.toggle('on', x === s); });
+    if (s) {
+      active[s.project] = s.uid;
+      requestAnimationFrame(function () { fitActive(); s.term.focus(); });
+    }
+    render();
+  }
+
+  function open(proj, cwd, cmd, label) {
+    var el = document.createElement('div');
+    el.className = 'term';
+    document.getElementById('terms').appendChild(el);
+    var term = new window.Terminal({
+      fontFamily: 'Menlo, "SF Mono", Consolas, "D2Coding", "Apple SD Gothic Neo", "Malgun Gothic", monospace',
+      fontSize: 13, lineHeight: 1.15, theme: THEME, cursorBlink: true, scrollback: 10000, allowProposedApi: true,
+      macOptionIsMeta: true
+    });
+    var fit = new window.FitAddon.FitAddon();
+    term.loadAddon(fit);
+    term.open(el);
+    var s = { uid: ++seq, id: null, project: proj, cwd: cwd, cmd: cmd || null, title: (cmd ? cmd.split(' ')[0] : t('shell', '셸')) + ' · ' + (label || base(cwd)), term: term, fit: fit, el: el, alive: true };
+    sessions.push(s);
+    show(s);
+    try { fit.fit(); } catch (e) { /* first layout */ }
+    var ch = new T.core.Channel();
+    ch.onmessage = function (m) {
+      if (m.data != null) term.write(m.data);
+      if (m.exit) { s.alive = false; term.write('\r\n\x1b[2m[' + t('session ended', '세션 종료') + ']\x1b[0m\r\n'); render(); onChange(); }
+    };
+    invoke('pty_open', { cwd: cwd, cmd: s.cmd, cols: term.cols, rows: term.rows, onEvent: ch }).then(function (id) {
+      s.id = id;
+      term.onData(function (d) { if (s.alive) invoke('pty_write', { id: id, data: d }); });
+      term.onResize(function (sz) { if (s.alive) invoke('pty_resize', { id: id, cols: sz.cols, rows: sz.rows }); });
+      onChange();
+    }, function (e) { s.alive = false; term.write('kitdeck: ' + e + '\r\n'); render(); });
+    return s;
+  }
+
+  function close(s) {
+    if (s.id != null && s.alive) invoke('pty_close', { id: s.id });
+    s.term.dispose();
+    s.el.remove();
+    sessions = sessions.filter(function (x) { return x !== s; });
+    if (active[s.project] === s.uid) {
+      var rest = sessions.filter(function (x) { return x.project === s.project; });
+      active[s.project] = rest.length ? rest[rest.length - 1].uid : null;
+    }
+    show(byUid(active[project]));
+    onChange();
+  }
+
+  function render() {
+    var list = mine();
+    document.getElementById('ttabs').innerHTML = list.map(function (s) {
+      return '<div class="ttab' + (s.uid === active[project] ? ' on' : '') + (s.alive ? '' : ' dead') + '" data-uid="' + s.uid + '" title="' + esc(s.cwd) + '">' +
+        '<span class="dot" style="background:' + (s.alive ? (s.cmd ? 'var(--accent)' : 'var(--green)') : 'var(--gray)') + '"></span>' + esc(s.title) +
+        '<button class="tx" data-close="' + s.uid + '" title="⌘W">×</button></div>';
+    }).join('');
+    var empty = document.getElementById('tempty');
+    empty.hidden = !project || list.length > 0;
+    if (!empty.hidden) {
+      empty.innerHTML = '<h2>' + esc(base(project)) + '</h2><div>' + t('Start a session in this project', '이 프로젝트에서 세션을 시작하세요') + '</div>' +
+        '<div class="row2"><button class="primary" data-start="claude">▶ Claude</button><button data-start="">' + t('Shell', '셸') + '</button></div>' +
+        '<div class="keys">⌘T Claude · ⇧⌘T ' + t('shell', '셸') + ' · ⌘W ' + t('close', '닫기') + ' · ⌘B ' + t('devkit panel', 'devkit 패널') + '</div>';
+    }
+  }
+
+  document.getElementById('ttabs').addEventListener('click', function (e) {
+    var c = e.target.closest('[data-close]');
+    if (c) { e.stopPropagation(); var s = byUid(+c.getAttribute('data-close')); if (s) close(s); return; }
+    var tab = e.target.closest('.ttab');
+    if (tab) show(byUid(+tab.getAttribute('data-uid')));
+  });
+  document.getElementById('tempty').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-start]');
+    if (b && project) open(project, project, b.getAttribute('data-start') || null);
+  });
+  new ResizeObserver(function () { fitActive(); }).observe(document.getElementById('terms'));
+
+  window.kitTerm = {
+    init: function (cb) { onChange = cb || onChange; },
+    setProject: function (p) {
+      project = p;
+      sessions.forEach(function (x) { x.el.classList.remove('on'); });
+      show(byUid(active[p]));
+    },
+    open: function (proj, cwd, cmd, label) { return open(proj, cwd || proj, cmd, label); },
+    focusOrOpen: function (proj, cwd, label) {
+      var hit = sessions.filter(function (s) { return s.project === proj && s.cwd === cwd && s.alive; });
+      if (hit.length) show(hit[hit.length - 1]); else open(proj, cwd, null, label);
+    },
+    count: function (cwd) { return sessions.filter(function (s) { return s.cwd === cwd && s.alive; }).length; },
+    closeActive: function () { var s = byUid(active[project]); if (s) close(s); },
+    closeProject: function (p) { sessions.filter(function (s) { return s.project === p; }).forEach(close); },
+    step: function (dir) {
+      var list = mine();
+      if (!list.length) return;
+      var i = 0;
+      for (var k = 0; k < list.length; k++) if (list[k].uid === active[project]) i = k;
+      show(list[(i + dir + list.length) % list.length]);
+    },
+    fit: fitActive
+  };
+})();

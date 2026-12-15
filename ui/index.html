@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>kitdeck</title>
+  <link rel="stylesheet" href="vendor/xterm.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -14,20 +15,33 @@
       <div id="projects"></div>
       <button id="add" class="add"></button>
     </aside>
-    <main id="main">
+    <main id="center">
+      <div id="termbar" data-tauri-drag-region>
+        <div id="ttabs"></div>
+        <div class="tact">
+          <button id="newClaude" class="tbtn primary"></button>
+          <button id="newShell" class="tbtn"></button>
+          <button id="togglePanel" class="tbtn icon" title="⌘B">◧</button>
+        </div>
+      </div>
+      <div id="terms"></div>
+      <div id="tempty" hidden></div>
+    </main>
+    <div id="phandle" class="handle-x"></div>
+    <section id="panel">
       <header id="top" data-tauri-drag-region></header>
       <nav id="tabs"></nav>
-      <section id="body">
-        <div id="listpane">
-          <div id="tools"></div>
-          <div id="list" tabindex="0"></div>
-        </div>
-        <div id="preview"></div>
-      </section>
-      <div id="empty" hidden></div>
-    </main>
+      <div id="tools"></div>
+      <div id="list" tabindex="0"></div>
+      <div id="vhandle" class="handle-y"></div>
+      <div id="preview"></div>
+    </section>
+    <div id="empty" hidden></div>
   </div>
+  <script src="vendor/xterm.js"></script>
+  <script src="vendor/addon-fit.js"></script>
   <script src="md.js"></script>
+  <script src="term.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

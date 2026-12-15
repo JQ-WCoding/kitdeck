@@ -5,7 +5,7 @@ description: Reads the current repo's devkit state through `kitdeck --json` — 
 
 # kitdeck
 
-kitdeck is a read-only deck over repos that use devkit. People use its desktop app; you read the same state as JSON from its CLI.
+kitdeck is a desktop workspace where people run Claude Code per repo with a devkit panel beside the terminal (you may be running inside it: `TERM_PROGRAM=kitdeck`). You read the panel's state as JSON from its CLI.
 
 ## Read
 

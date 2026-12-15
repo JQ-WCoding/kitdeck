@@ -1,15 +1,14 @@
 # kitdeck
 
-A read-only desktop app for the [devkit](https://github.com/JQ-WCoding/devkit) state of your repositories. Add your projects to the sidebar and see, per project, without asking your agent:
+A desktop workspace for running Claude Code across your repositories, with each repo's [devkit](https://github.com/JQ-WCoding/devkit) state beside the terminal — in the spirit of herdr and Orca, kept small.
 
-- **Tasks** — every `.devkit/work/<task>` with its stage, latest check and verifier verdicts, open questions and the analysis doc (tables rendered)
-- **Rules** — CLAUDE.md, `docs/rules`, `docs/guide`, project skills and agents, with a preview
-- **Worktrees · Run** — worktrees with branch and uncommitted changes, run-app services (up or down) and their live log tail
-- **Setup** — is the repo set up for devkit, and which devkit skill sets up what is missing
+- **Sidebar** — your projects with branch, devkit setup score, task count and a stage bar; the selected project lists its worktrees (click: terminal there, ▶: start Claude there)
+- **Terminal (center)** — tabs of real shells per project; **▶ Claude** opens your login shell in the project and runs `claude`; sessions keep running while you switch projects
+- **devkit panel (right)** — Tasks (stage, latest check/verifier verdicts, open questions, rendered analysis doc), Rules, Worktrees · Run (run-app services and live logs), Setup (what is missing and which devkit skill sets it up)
 
-It works on any repo (Git info and rule docs show up everywhere) and lights up fully on repos that use devkit. It never writes to a repo: it reads files, runs `git --no-optional-locks` and probes local ports. The only file it writes is its own project list in the app config folder.
+kitdeck itself never writes to a repo: the panel reads files, runs `git --no-optional-locks` and probes local ports, and the app writes only its own project list. The terminal runs what you type there.
 
-Built with [Tauri 2](https://tauri.app) (Rust + the OS web view). macOS and Windows.
+Built with [Tauri 2](https://tauri.app) (Rust + the OS web view) and xterm.js. macOS and Windows (PowerShell).
 
 ## Install
 
@@ -22,16 +21,19 @@ npm run build          # → target/release/bundle/macos/kitdeck.app (macOS) or 
 
 ## Use
 
-Open kitdeck and add a project with **+ 프로젝트 추가 / Add project** or by dropping a folder on the window. A worktree or subfolder is filed under its main repository.
+Add a project with **+ 프로젝트 추가 / Add project** or by dropping a folder on the window. A worktree or subfolder is filed under its main repository.
 
 | Key | Action |
 |---|---|
-| `1`-`4` | switch tab |
-| `↑`/`↓` `j`/`k` | move |
-| `/` | filter (Esc clears) |
-| `⌘R` / `Ctrl+R` | refresh now (files refresh every 2 s, Git every 15 s, other projects every 30 s) |
+| `⌘T` / `Ctrl+T` | new Claude session in the current project |
+| `⇧⌘T` | new shell |
+| `⌘W` | close the session |
+| `⇧⌘]` `⇧⌘[` | next / previous session |
+| `⌘B` | show or hide the devkit panel (⤢ widens it; drag its edge to resize) |
+| `⌘R` | refresh the panel now (files every 2 s, Git every 15 s, other projects every 30 s) |
+| `1`-`4` `↑`/`↓` `/` | panel tabs, move, filter — when the panel has focus |
 
-The UI is Korean when the system language is Korean, English otherwise.
+The UI is Korean when the system language is Korean, English otherwise. Closing the app ends its sessions.
 
 ## Task stages
 
@@ -71,8 +73,8 @@ This repo is also a Claude Code plugin with one skill, `kitdeck`, that teaches C
 |---|---|
 | `core/` | `kitdeck-core`: the scanner (tests live here) |
 | `cli/` | `kitdeck --json` |
-| `app/` | Tauri shell: commands `scan`, `read_text` (files under a project only), project list, folder picker |
-| `ui/` | the window: plain HTML, CSS and JS, no build step |
+| `app/` | Tauri shell: `scan`, `read_text` (files under a project only), project list, folder picker; `pty.rs` terminal sessions |
+| `ui/` | the window: plain HTML, CSS and JS; `npm run vendor` copies xterm.js into `ui/vendor` |
 | `skills/kitdeck` | Claude skill |
 
 ## Develop

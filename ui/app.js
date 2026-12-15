@@ -63,6 +63,7 @@
     });
   }
   function remove(path) {
+    window.kitTerm.closeProject(path);
     S.projects = S.projects.filter(function (x) { return x.path !== path; });
     delete S.snaps[path];
     save();
@@ -73,6 +74,7 @@
   }
   function select(path) {
     S.cur = path;
+    window.kitTerm.setProject(path);
     S.listHtml = '';
     S.prevKey = '';
     render();
@@ -161,8 +163,17 @@
           return n ? '<i style="width:' + (100 * n / s.tasks.length) + '%;background:' + STAGE[st][1] + '"></i>' : '';
         }).join('') + '</div>';
       }
+      var wts = '';
+      if (p.path === S.cur && s && s.worktrees.length) {
+        wts = '<div class="wts">' + s.worktrees.map(function (w) {
+          var n = window.kitTerm.count(w.path);
+          return '<div class="wt" data-wt="' + esc(w.path) + '" title="' + esc(w.path) + '"><span class="dot" style="background:' + (n ? 'var(--green)' : 'var(--line)') + '"></span>' +
+            '<span class="wn">' + esc(w.branch || base(w.path)) + '</span>' + (w.changes ? '<span class="q">±' + w.changes + '</span>' : '') +
+            '<button class="wc" data-claude="' + esc(w.path) + '" title="' + t('Start Claude here', '여기서 Claude 시작') + '">▶</button></div>';
+        }).join('') + '</div>';
+      }
       return '<div class="proj' + (p.path === S.cur ? ' on' : '') + '" data-path="' + esc(p.path) + '"><div class="name">' + esc(base(p.path)) +
-        '</div><div class="meta">' + meta + '</div>' + bar + '<button class="x" data-rm="' + esc(p.path) + '" title="' + t('Remove from list', '목록에서 빼기') + '">×</button></div>';
+        '</div><div class="meta">' + meta + '</div>' + bar + wts + '<button class="x" data-rm="' + esc(p.path) + '" title="' + t('Remove from list', '목록에서 빼기') + '">×</button></div>';
     }).join('');
   }
 
@@ -178,7 +189,7 @@
         (s.services.length ? '<span class="chip">' + t('up', '실행 중') + ' <b>' + up + '/' + s.services.length + '</b></span>' : '') +
         (s.repo.devkit ? '' : '<span class="chip">' + t('no .devkit', '.devkit 없음') + '</span>') + '<span class="chip">' + t('read-only', '읽기 전용') + '</span></div>';
     }
-    el('top').innerHTML = '<h1 data-tauri-drag-region>' + esc(base(S.cur)) + '</h1><span class="path">' + esc(S.cur) + '</span>' + chips +
+    el('top').innerHTML = '<h1 data-tauri-drag-region>devkit · ' + esc(base(S.cur)) + '</h1><button class="wide" id="wide" title="' + t('Wider panel', '넓게 보기') + '">⤢</button><span class="path">' + esc(S.cur) + '</span>' + chips +
       (err ? '<div style="color:var(--red);width:100%">' + esc(err) + '</div>' : '');
   }
 
@@ -291,7 +302,8 @@
     } else if (it.kind === 'wt') {
       h += '<h2 class="title">' + esc(base(d.path)) + (d.current ? ' <span class="chip">' + t('this checkout', '현재 위치') + '</span>' : '') + '</h2><div class="loc">' + esc(d.path) + '</div>' +
         '<div class="kv"><div>branch</div><div>' + esc(d.branch || '-') + '</div><div>HEAD</div><div>' + esc(d.head) + '</div><div>' + t('changes', '변경') + '</div><div>' +
-        (d.changes == null ? t('folder missing (git worktree prune)', '폴더 없음 (git worktree prune)') : d.changes) + '</div></div>';
+        (d.changes == null ? t('folder missing (git worktree prune)', '폴더 없음 (git worktree prune)') : d.changes) + '</div></div>' +
+        (d.changes == null ? '' : '<button class="btn-claude" data-claude="' + esc(d.path) + '">▶ ' + t('Start Claude in this worktree', '이 worktree에서 Claude 시작') + '</button>');
     } else if (it.kind === 'svc') {
       h += '<h2 class="title">' + esc(d.instance + '/' + d.name) + '</h2><div class="sub"><span class="chip" style="color:' + (d.up ? 'var(--green)' : 'var(--gray)') + '">' +
         (d.up ? t('running', '실행 중') : t('stopped', '멈춤')) + '</span></div><div class="kv"><div>mode</div><div>' + esc(d.mode || '-') + '</div><div>port</div><div>' + (d.port || '-') +
@@ -323,6 +335,10 @@
   el('projects').addEventListener('click', function (e) {
     var rm = e.target.closest('[data-rm]');
     if (rm) { e.stopPropagation(); remove(rm.getAttribute('data-rm')); return; }
+    var cl = e.target.closest('[data-claude]');
+    if (cl) { e.stopPropagation(); window.kitTerm.open(S.cur, cl.getAttribute('data-claude'), 'claude', base(cl.getAttribute('data-claude'))); renderSide(); return; }
+    var wt = e.target.closest('[data-wt]');
+    if (wt) { e.stopPropagation(); window.kitTerm.focusOrOpen(S.cur, wt.getAttribute('data-wt'), base(wt.getAttribute('data-wt'))); renderSide(); return; }
     var pr = e.target.closest('.proj');
     if (pr) select(pr.getAttribute('data-path'));
   });
@@ -355,7 +371,18 @@
     var row = el('list').querySelector('.row.on');
     if (row) row.scrollIntoView({ block: 'nearest' });
   }
+  function togglePanel() { document.body.classList.toggle('nopanel'); setTimeout(window.kitTerm.fit, 50); }
   document.addEventListener('keydown', function (e) {
+    var meta = e.metaKey || e.ctrlKey;
+    if (meta && S.cur) {
+      var k = e.key.toLowerCase();
+      if (k === 't') { e.preventDefault(); e.stopPropagation(); window.kitTerm.open(S.cur, S.cur, e.shiftKey ? null : 'claude'); renderSide(); return; }
+      if (k === 'w') { e.preventDefault(); e.stopPropagation(); window.kitTerm.closeActive(); renderSide(); return; }
+      if (k === 'b') { e.preventDefault(); e.stopPropagation(); togglePanel(); return; }
+      if (k === 'r') { e.preventDefault(); e.stopPropagation(); refresh(S.cur, true); return; }
+      if (e.shiftKey && (e.key === ']' || e.key === '[' || e.key === '}' || e.key === '{')) { e.preventDefault(); window.kitTerm.step(e.key === ']' || e.key === '}' ? 1 : -1); return; }
+    }
+    if (e.target && e.target.closest && !e.target.closest('#panel')) return; // terminal and sidebar keep their keys
     var typing = e.target && e.target.id === 'q';
     if (typing) {
       if (e.key === 'Escape') { e.target.value = ''; S.filter = ''; render(); e.target.blur(); }
@@ -363,13 +390,46 @@
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1); }
       return;
     }
-    if ((e.metaKey || e.ctrlKey) && e.key === 'r') { e.preventDefault(); if (S.cur) refresh(S.cur, true); return; }
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (meta || e.altKey) return;
     if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); move(1); }
     else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); move(-1); }
     else if (e.key >= '1' && e.key <= '4') setTab(TABS[+e.key - 1][0]);
     else if (e.key === '/') { e.preventDefault(); el('q').focus(); }
     else if (e.key === 'Escape') { S.filter = ''; S.stage = null; if (el('q')) el('q').value = ''; render(); }
+  }, true);
+  el('newClaude').textContent = '▶ Claude';
+  el('newClaude').title = '⌘T';
+  el('newShell').textContent = '+ ' + t('Shell', '셸');
+  el('newShell').title = '⇧⌘T';
+  el('newClaude').addEventListener('click', function () { if (S.cur) { window.kitTerm.open(S.cur, S.cur, 'claude'); renderSide(); } });
+  el('newShell').addEventListener('click', function () { if (S.cur) { window.kitTerm.open(S.cur, S.cur, null); renderSide(); } });
+  el('togglePanel').addEventListener('click', togglePanel);
+  el('preview').addEventListener('click', function (e) {
+    var cl = e.target.closest('[data-claude]');
+    if (cl) { window.kitTerm.open(S.cur, cl.getAttribute('data-claude'), 'claude', base(cl.getAttribute('data-claude'))); renderSide(); }
+  });
+  el('top').addEventListener('click', function (e) {
+    if (e.target.closest('#wide')) { document.body.classList.toggle('widepanel'); setTimeout(window.kitTerm.fit, 50); }
+  });
+  function drag(handle, onMove) {
+    handle.addEventListener('mousedown', function (e) {
+      e.preventDefault();
+      document.body.style.userSelect = 'none';
+      function mv(ev) { onMove(ev); window.kitTerm.fit(); }
+      function up() { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); document.body.style.userSelect = ''; }
+      document.addEventListener('mousemove', mv);
+      document.addEventListener('mouseup', up);
+    });
+  }
+  drag(el('phandle'), function (ev) {
+    document.body.classList.remove('widepanel');
+    var w = Math.max(320, Math.min(window.innerWidth - 560, window.innerWidth - ev.clientX));
+    document.documentElement.style.setProperty('--pw', w + 'px');
+  });
+  drag(el('vhandle'), function (ev) {
+    var r = el('panel').getBoundingClientRect(), top = el('list').getBoundingClientRect().top;
+    var h = Math.max(80, Math.min(r.bottom - top - 120, ev.clientY - top));
+    document.documentElement.style.setProperty('--lh', h + 'px');
   });
   T.event.listen('tauri://drag-enter', function () { document.body.classList.add('dragging'); });
   T.event.listen('tauri://drag-leave', function () { document.body.classList.remove('dragging'); });
@@ -378,9 +438,11 @@
     (e.payload.paths || []).forEach(addPath);
   });
 
+  window.kitTerm.init(function () { renderSide(); });
   invoke('load_projects').then(function (list) {
     S.projects = list || [];
     S.cur = S.projects.length ? S.projects[0].path : null;
+    if (S.cur) window.kitTerm.setProject(S.cur);
     render();
     S.projects.forEach(function (p) { refresh(p.path, true); });
   });
