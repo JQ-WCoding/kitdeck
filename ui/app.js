@@ -692,17 +692,26 @@
 
   // Themes: tokens only (style.css). The terminal picks up the new colors too.
   var THEMES = [
-    ['auto', t('Match system', '시스템 따라가기'), t('light or dark with macOS / Windows', 'OS 라이트·다크에 맞춤'), '#18191b', '#fcfcfd'],
-    ['graphite', 'Graphite', t('dark · slate', '다크 · 슬레이트'), '#18191b', '#0090ff'],
-    ['ink', 'Ink', t('dark · near-black', '다크 · 블랙'), '#111111', '#eeeeee'],
-    ['graphite-light', 'Graphite Light', t('light · slate', '라이트 · 슬레이트'), '#fcfcfd', '#0090ff'],
-    ['paper', 'Paper', t('light · white', '라이트 · 화이트'), '#ffffff', '#202020']
+    // [id, name, tip, bg, accent, sidebar, text, line]: the swatch is a tiny window drawn in the theme's own colors
+    ['auto', t('Match system', '시스템 따라가기'), t('light or dark with macOS / Windows', 'OS 라이트·다크에 맞춤'), '#18191b', '#0090ff', '#111113', '#edeef0', '#2e3135'],
+    ['graphite', 'Graphite', t('dark · slate', '다크 · 슬레이트'), '#18191b', '#0090ff', '#111113', '#edeef0', '#2e3135'],
+    ['ink', 'Ink', t('dark · near-black', '다크 · 블랙'), '#111111', '#eeeeee', '#0b0b0b', '#eeeeee', '#262626'],
+    ['graphite-light', 'Graphite Light', t('light · slate', '라이트 · 슬레이트'), '#fcfcfd', '#0090ff', '#f0f0f3', '#1c2024', '#d9d9e0'],
+    ['paper', 'Paper', t('light · white', '라이트 · 화이트'), '#ffffff', '#202020', '#f9f9f9', '#202020', '#e8e8e8']
   ];
   var FONTS = [
     ['system', t('System font', '시스템 글꼴'), ''],
     ['paperlogy', t('Paperlogy', '페이퍼로지'), 'font-family:Paperlogy']
   ];
   var LANGS = [['auto', t('Match system', '시스템 따라가기')], ['en', 'English'], ['ko', '한국어']];
+  function miniWin(x) {
+    return '<span class="mw" style="--mb:' + x[3] + ';--ms:' + x[5] + ';--mt:' + x[6] + ';--ma:' + x[4] + ';--ml:' + x[7] + '"><i class="s"></i><i class="l1"></i><i class="l2"></i><i class="d"></i></span>';
+  }
+  function themeSwatch(x) {
+    if (x[0] !== 'auto') return '<span class="tsw">' + miniWin(x) + '</span>';
+    var dk = THEMES[1], lt = THEMES[3];
+    return '<span class="tsw split">' + miniWin(lt) + miniWin(dk) + '</span>';
+  }
   function setFont(name) {
     document.documentElement.dataset.font = name; localStorage.setItem('kd.font', name);
     (document.fonts ? document.fonts.ready : Promise.resolve()).then(function () { window.kitTerm.fit(); });
@@ -732,7 +741,7 @@
     cur = themePref();
     function check(on) { return '<span class="sw" style="background:none;border:0;text-align:center">' + (on ? '✓' : '') + '</span>'; }
     m.innerHTML = '<div class="mh">' + t('Theme', '테마') + '</div>' + THEMES.map(function (x) {
-      return '<button data-theme-pick="' + x[0] + '" class="' + (x[0] === cur ? 'on' : '') + '"><span class="sw" style="background:linear-gradient(135deg,' + x[3] + ' 55%,' + x[4] + ' 55%)"></span>' + x[1] + (x[0] === cur ? ' ✓' : '') + '<span class="tip">' + x[2] + '</span></button>';
+      return '<button data-theme-pick="' + x[0] + '" class="' + (x[0] === cur ? 'on' : '') + '">' + themeSwatch(x) + '' + x[1] + (x[0] === cur ? ' ✓' : '') + '<span class="tip">' + x[2] + '</span></button>';
     }).join('') + '<div class="sep"></div><div class="mh">' + t('Font', '글꼴') + '</div>' + FONTS.map(function (x) {
       return '<button data-font-pick="' + x[0] + '" class="' + (x[0] === curFont ? 'on' : '') + '" style="' + x[2] + '">' + check(x[0] === curFont) + x[1] + '</button>';
     }).join('') + '<div class="sep"></div><div class="mh">' + t('Language', '언어') + '</div>' + LANGS.map(function (x) {

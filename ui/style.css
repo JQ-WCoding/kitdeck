@@ -366,3 +366,36 @@ body.noside .showside { display: inline-flex; }
 .remain > span { display: block; color: var(--muted); margin-bottom: 4px; }
 .remain div { padding: 2px 0; color: var(--text); }
 .remain em { font-style: normal; color: var(--yellow); font-size: var(--fs-xs); }
+
+/* theme swatch: a tiny window in the theme's colors */
+.tsw { position: relative; width: 30px; height: 20px; flex: none; border-radius: 5px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); display: inline-flex; }
+.tsw .mw { position: relative; flex: 1; height: 100%; background: var(--mb); }
+.tsw.split .mw { flex: none; width: 100%; position: absolute; inset: 0; }
+.tsw.split .mw + .mw { clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.mw i { position: absolute; display: block; }
+.mw .s { left: 0; top: 0; bottom: 0; width: 8px; background: var(--ms); border-right: 1px solid var(--ml); }
+.mw .l1 { left: 11px; top: 5px; width: 13px; height: 2px; border-radius: 1px; background: var(--mt); opacity: .75; }
+.mw .l2 { left: 11px; top: 10px; width: 9px; height: 2px; border-radius: 1px; background: var(--mt); opacity: .4; }
+.mw .d { right: 4px; bottom: 4px; width: 5px; height: 5px; border-radius: 50%; background: var(--ma); }
+.menu button.on .tsw { box-shadow: 0 0 0 1.5px var(--accent); }
+
+/* softer layout: the terminal and the panel sit as rounded cards on the sidebar tone */
+:root, [data-theme] { --r: 7px; --r-s: 5px; --card-r: 10px; }
+[data-theme="ink"], [data-theme="paper"] { --r: 8px; --r-s: 6px; --card-r: 12px; }
+html, body { background: var(--side); }
+#center, #panel { margin: 6px 0; border: 1px solid var(--line); border-radius: var(--card-r); overflow: hidden; }
+#panel { margin-right: 6px; }
+body.noside #center { margin-left: 6px; }
+body.nopanel #center { margin-right: 6px; }
+#termbar { background: var(--panel); }
+.row { margin: 1px 6px; border-radius: var(--r); border-left: 0; padding: 4px 8px; }
+.row.on { box-shadow: inset 2px 0 0 var(--accent); }
+.row.doc { border-radius: var(--r); }
+.group { margin: 0 6px; border-radius: var(--r); }
+.pill { border-radius: 999px; padding: 0 8px; }
+.v { border-radius: 4px; }
+#tools input { border-radius: 999px; padding: 0 11px; }
+.act, .tbtn { border-radius: 999px; }
+.tbtn.icon { border-radius: var(--r); }
+.proj { border-radius: var(--r); margin: 0 2px 2px; }
+.remain, .hint, .runbox { border-radius: var(--r); }
