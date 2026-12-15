@@ -417,6 +417,7 @@
     if (row) row.scrollIntoView({ block: 'nearest' });
   }
   // Zoom: the whole webview scales natively (xterm re-measures and the PTY gets the new size).
+  var MAC = /Mac/.test(navigator.platform || navigator.userAgent);
   var ZOOMS = [0.7, 0.8, 0.9, 1, 1.1, 1.2, 1.35, 1.5, 1.75, 2];
   var zoom = +localStorage.getItem('kd.zoom') || 1;
   function zoomStep(dir) {
@@ -474,7 +475,8 @@
 
   function togglePanel() { document.body.classList.toggle('nopanel'); setTimeout(window.kitTerm.fit, 50); }
   document.addEventListener('keydown', function (e) {
-    var meta = e.metaKey || e.ctrlKey;
+    // macOS uses Cmd only, so Ctrl keys (Ctrl+W, Ctrl+R, Ctrl+-, …) reach the shell and Claude Code.
+    var meta = MAC ? e.metaKey : e.ctrlKey;
     if (meta && !e.altKey && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '_' || e.key === '0')) {
       e.preventDefault(); e.stopPropagation();
       setZoom(e.key === '0' ? 1 : zoomStep(e.key === '-' || e.key === '_' ? -1 : 1)); return;
