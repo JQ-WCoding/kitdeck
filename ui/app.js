@@ -32,12 +32,40 @@
     devkit_excluded: [t('.devkit kept out of Git', '.devkit Git 제외'), t('add .devkit/ to .git/info/exclude (record_run.py does it on the first record)', '.git/info/exclude 에 .devkit/ 추가 (record_run.py 가 첫 기록 때 해 줍니다)')]
   };
   var GROUP = {
+    flow_start: t('Set up', '세팅'), flow_build: t('Analyze · build', '분석 · 개발'), flow_check: t('Check · run', '점검 · 실행'), flow_ship: t('Commit · PR', '커밋 · PR'),
+    flow_review: t('Review', '리뷰'), flow_tidy: t('Tidy up', '정리'), flow_other: t('Other devkit skills', '그 밖의 devkit 스킬'), proj_skill: t('This project\'s skills', '이 프로젝트 스킬'),
+    nodevkit: t('devkit plugin not installed', 'devkit 플러그인이 설치되어 있지 않음'),
     tree: t('From the router — the order Claude reads', '라우터에서 시작 — Claude가 읽는 순서'), orphan: t('docs/rules not linked from the router', '라우터에서 연결 안 된 docs/rules'),
     router: t('Router', '라우터'), rules: 'docs/rules', guide: 'docs/guide', agent: t('Agents', '에이전트'), skill: t('Project skills', '프로젝트 스킬'),
     wt: 'Worktree', svc: t('run-app services', 'run-app 서비스'), chk: t('Checklist', '체크리스트'), run: t('Records without a task', '작업 없는 실행 기록')
   };
-  var TABS = [['tasks', t('Tasks', '작업')], ['rules', t('Rules', '규칙')], ['run', t('Worktrees · Run', 'Worktree · 실행')], ['setup', t('Setup', '세팅')]];
+  var TABS = [
+    ['tasks', t('Tasks', '작업'), 'list-checks', t('devkit tasks in .devkit/work and how far each got', '.devkit/work 의 작업과 단계')],
+    ['rules', t('Rules', '규칙'), 'book-open', t('CLAUDE.md and the docs it links', 'CLAUDE.md 와 연결된 규칙 문서')],
+    ['skills', t('Skills', '스킬'), 'wand-sparkles', t('devkit skills and this project\'s skills; run one in Claude', 'devkit 스킬과 프로젝트 스킬 — Claude에서 실행')],
+    ['run', t('Run', '실행'), 'server', t('Worktrees and run-app services', 'Worktree 와 run-app 서비스')],
+    ['setup', t('Setup', '세팅'), 'settings', t('What devkit has set up here', '이 저장소의 devkit 세팅')]
+  ];
+  // devkit skills by where they sit in the workflow; anything new lands in "other".
+  var SKILL_FLOW = [
+    ['flow_start', t('Set up', '세팅'), ['setup', 'suggest-skills', 'improve-skill']],
+    ['flow_build', t('Analyze · build', '분석 · 개발'), ['analyze', 'develop', 'develop-screen', 'parallel-work']],
+    ['flow_check', t('Check · run', '점검 · 실행'), ['check', 'run-app']],
+    ['flow_ship', t('Commit · PR', '커밋 · PR'), ['commit', 'push', 'pr-publish']],
+    ['flow_review', t('Review', '리뷰'), ['peer-review']],
+    ['flow_tidy', t('Tidy up', '정리'), ['clean-temp']]
+  ];
+  var HIDDEN_SKILLS = ['using-devkit'];
+  var PLUGIN = null;
+  function loadPlugin() { return invoke('devkit_plugin').then(function (p) { PLUGIN = p; render(); }, function () {}); }
+  function runBtn(cmd, label) {
+    return '<button class="runbtn" data-run="' + esc(cmd) + '" title="' + esc(t('Type into Claude: ', 'Claude에 입력: ') + cmd) + '">' + ic('play', 's') + (label ? '<span>' + esc(label) + '</span>' : '') + '</button>';
+  }
 
+  // Folding: group headers in every tab, and rule-tree nodes that have children. Remembered across launches.
+  var FOLD = JSON.parse(localStorage.getItem('kd.fold') || '{}');
+  function toggleFold(k) { if (FOLD[k]) delete FOLD[k]; else FOLD[k] = 1; localStorage.setItem('kd.fold', JSON.stringify(FOLD)); S.listHtml = ''; renderList(); }
+  function shown(its) { return its.filter(function (i) { return !i.hidden && !FOLD['g|' + S.tab + '|' + i.group]; }); }
   var S = { projects: [], snaps: {}, errors: {}, cur: null, tab: 'tasks', sel: {}, filter: '', stage: null, listHtml: '', prevKey: '', prevSig: '' };
   function el(id) { return document.getElementById(id); }
   function base(p) { var a = String(p).split(/[\\/]/); return a[a.length - 1] || p; }
@@ -112,14 +140,34 @@
     } else if (S.tab === 'rules') {
       ruleTree(s).forEach(function (r) {
         var d = r.d;
+        if (d.group === 'skill' && r.group === 'skill') return;
         if (!keep(d.group + ' ' + d.name + ' ' + d.title)) return;
         var guides = f ? [] : r.guides;
-        out.push({ key: 'd:' + d.path, kind: 'doc', cls: 'doc', d: d, group: r.group, html:
+        var folded = !!FOLD['d|' + d.path];
+        out.push({ key: 'd:' + d.path, kind: 'doc', cls: 'doc', d: d, group: r.group, hidden: r.hidden && !f, html:
           '<span class="tg">' + guides.map(function (g) { return '<i class="' + g + '"></i>'; }).join('') +
-          '<i class="me' + (r.kids && !f ? ' kids' : '') + '" style="--c:' + (DOCCOLOR[d.group] || 'var(--dim)') + '"></i></span>' +
-          '<div class="body"><div class="doctitle">' + esc(d.title || d.name) + '</div>' +
+          '<i class="me' + (r.kids && !f && !folded ? ' kids' : '') + '" style="--c:' + (DOCCOLOR[d.group] || 'var(--dim)') + '"></i></span>' +
+          '<div class="body"><div class="doctitle">' + (r.kids && !f ? '<span class="fold' + (folded ? '' : ' open') + '" data-fold="d|' + esc(d.path) + '">' + ic('chevron-right', 's') + '</span>' : '') +
+          esc(d.title || d.name) + (folded ? ' <span class="more">+' + countUnder(r, d) + '</span>' : '') + '</div>' +
           '<div class="docpath">' + esc(relPath(d.path)) + (d.summary ? ' · ' + esc(d.summary) : '') + '</div></div>' +
           '<div class="side links" title="' + t('links to', '연결한 문서') + '">' + (d.links.length ? d.links.length + ' →' : '') + '</div>' });
+      });
+    } else if (S.tab === 'skills') {
+      var list = PLUGIN ? PLUGIN.skills.filter(function (k) { return HIDDEN_SKILLS.indexOf(k.name) < 0; }) : [];
+      var placed = {};
+      function skillRow(k, group, cmd, proj) {
+        if (!keep(k.name + ' ' + (k.description || ''))) return;
+        out.push({ key: 'k:' + cmd, kind: 'skill', d: k, cmd: cmd, proj: proj, group: group, html:
+          '<span class="sk">' + ic(proj ? 'file-text' : 'wand-sparkles', 's') + '</span>' +
+          '<div style="min-width:0"><div class="t1">' + esc(cmd) + (k.user_only ? ' <span class="uo">' + t('you run it', '직접 실행') + '</span>' : '') + '</div><div class="t2">' + esc(k.description || '') + '</div></div>' +
+          '<div class="side">' + runBtn(cmd) + '</div>' });
+      }
+      SKILL_FLOW.forEach(function (g) {
+        g[2].forEach(function (n) { var k = list.filter(function (x) { return x.name === n; })[0]; if (k) { placed[n] = 1; skillRow(k, g[0], '/devkit:' + n); } });
+      });
+      list.forEach(function (k) { if (!placed[k.name]) skillRow(k, 'flow_other', '/devkit:' + k.name); });
+      s.rules.filter(function (d) { return d.group === 'skill'; }).forEach(function (d) {
+        skillRow({ name: d.name, description: d.summary, hint: '', path: d.path }, 'proj_skill', '/' + d.name, true);
       });
     } else if (S.tab === 'run') {
       s.worktrees.forEach(function (w) {
@@ -140,7 +188,8 @@
         var lab = (CHECK[c.id] || [c.id])[0];
         if (!keep(lab)) return;
         out.push({ key: 'c:' + c.id, kind: 'chk', d: c, group: 'chk', html: '<span style="color:' + (c.ok ? 'var(--green)' : 'var(--dim)') + ';width:14px">' + (c.ok ? '✓' : '○') + '</span>' +
-          '<div class="t2" style="color:var(--text)">' + esc(lab) + '</div><div class="side">' + esc(c.detail || '') + '</div>' });
+          '<div class="t2" style="color:var(--text)">' + esc(lab) + '</div><div class="side">' + esc(c.detail || '') +
+          (CHECK[c.id] && CHECK[c.id][1].charAt(0) === '/' ? runBtn(CHECK[c.id][1], c.ok ? '' : t('Set up', '세팅하기')) : '') + '</div>' });
       });
       s.loose_runs.forEach(function (r) {
         out.push({ key: 'r:' + r.path, kind: 'run', d: r, group: 'run', html: '<span class="dot" style="background:var(--dim)"></span><div class="t1">' + esc(r.kind) + '</div><div class="side">' + verdict(r.verdict) + when(r.finished_at) + '</div>' });
@@ -154,24 +203,28 @@
 
   // Claude reads rules from the router (CLAUDE.md) down its links; show that reading order as a tree,
   // then whatever no router path reaches.
+  function countUnder(r) { return r.desc || 0; }
   function ruleTree(s) {
     var by = {}, seen = {}, rows = [];
     s.rules.forEach(function (d) { by[d.path] = d; });
     // guides: one cell per level above this row; 'v' line continues, 'n' blank, 't' tee, 'l' last child.
-    function walk(d, above, conn, group) {
+    function walk(d, above, conn, group, hidden) {
       seen[d.path] = true;
-      var row = { d: d, guides: conn ? above.concat([conn]) : above, group: group, kids: false };
+      var row = { d: d, guides: conn ? above.concat([conn]) : above, group: group, kids: false, hidden: !!hidden };
       rows.push(row);
       var kids = d.links.map(function (p) { return by[p]; }).filter(function (k) { return k && !seen[k.path]; });
       kids.forEach(function (k) { seen[k.path] = true; });
       row.kids = kids.length > 0;
       var next = conn ? above.concat([conn === 't' ? 'v' : 'n']) : above;
-      kids.forEach(function (k, i) { walk(k, next, i === kids.length - 1 ? 'l' : 't', group); });
+      row.under = kids.length;
+      kids.forEach(function (k, i) { walk(k, next, i === kids.length - 1 ? 'l' : 't', group, hidden || FOLD['d|' + d.path]); });
     }
     s.rules.filter(function (d) { return d.group === 'router'; }).forEach(function (d) { walk(d, [], null, 'tree'); });
     ['rules', 'guide', 'skill', 'agent'].forEach(function (g) {
       s.rules.filter(function (d) { return d.group === g && !seen[d.path]; }).forEach(function (d) { walk(d, [], null, g === 'rules' ? 'orphan' : g); });
     });
+    // descendants per row (for the "+N" on a folded node)
+    rows.forEach(function (r, i) { var n = 0, depth = r.guides.length; for (var j = i + 1; j < rows.length && rows[j].guides.length > depth && rows[j].group === r.group; j++) n++; r.desc = n; });
     return rows;
   }
 
@@ -231,9 +284,11 @@
 
   function renderTabs() {
     var s = snap();
-    var n = s ? { tasks: s.tasks.length, rules: s.rules.length, run: s.worktrees.length + s.services.length, setup: s.setup.length } : {};
+    var n = s ? { tasks: s.tasks.length, rules: s.rules.filter(function (d) { return d.group !== 'skill'; }).length,
+      skills: (PLUGIN ? PLUGIN.skills.length - HIDDEN_SKILLS.length : 0) + s.rules.filter(function (d) { return d.group === 'skill'; }).length,
+      run: s.worktrees.length + s.services.length, setup: s.setup.filter(function (c) { return c.ok; }).length + '/' + s.setup.length } : {};
     el('tabs').innerHTML = TABS.map(function (x, i) {
-      return '<button data-tab="' + x[0] + '" class="' + (S.tab === x[0] ? 'on' : '') + '" title="' + (i + 1) + '">' + x[1] + '<span class="n">' + (n[x[0]] == null ? '' : n[x[0]]) + '</span></button>';
+      return '<button data-tab="' + x[0] + '" class="' + (S.tab === x[0] ? 'on' : '') + '" title="' + esc(x[3]) + ' (' + (i + 1) + ')">' + ic(x[2], 's') + '<span class="tl">' + x[1] + '</span><span class="n">' + (n[x[0]] == null ? '' : n[x[0]]) + '</span></button>';
     }).join('');
   }
 
@@ -255,14 +310,20 @@
   }
 
   function renderList() {
-    var its = items(), key = selKey();
-    if (!its.some(function (i) { return i.key === key; })) {
-      key = its.length ? its[0].key : null;
+    var its = items(), key = selKey(), vis = shown(its);
+    if (!vis.some(function (i) { return i.key === key; }) && !its.some(function (i) { return i.key === key; })) {
+      key = vis.length ? vis[0].key : null;
       S.sel[S.cur + '|' + S.tab] = key;
     }
-    var html = '', group = null;
+    var html = '', group = null, counts = {};
+    its.forEach(function (i) { counts[i.group] = (counts[i.group] || 0) + 1; });
     its.forEach(function (i) {
-      if (i.group && i.group !== group) { group = i.group; html += '<div class="group">' + esc(GROUP[group] || group) + '</div>'; }
+      if (i.group && i.group !== group) {
+        group = i.group;
+        var closed = !!FOLD['g|' + S.tab + '|' + group];
+        html += '<div class="group' + (closed ? '' : ' open') + '" data-fold="g|' + S.tab + '|' + esc(group) + '">' + ic('chevron-right', 's') + '<span>' + esc(GROUP[group] || group) + '</span><span class="gn">' + counts[group] + '</span></div>';
+      }
+      if (i.hidden || FOLD['g|' + S.tab + '|' + i.group]) return;
       html += '<div class="row' + (i.cls ? ' ' + i.cls : '') + (i.key === key ? ' on' : '') + '" data-key="' + esc(i.key) + '">' + i.html + '</div>';
     });
     if (!its.length) html = '<div class="none">' + emptyHint() + '</div>';
@@ -353,11 +414,19 @@
         (d.up ? t('running', '실행 중') : t('stopped', '멈춤')) + '</span></div><div class="kv"><div>mode</div><div>' + esc(d.mode || '-') + '</div><div>port</div><div>' + (d.port || '-') +
         '</div><div>pid</div><div>' + (d.pid || '-') + '</div><div>open</div><div>' + esc(d.open || '-') + '</div><div>commit</div><div>' + esc(d.commit || '-') + '</div><div>' + t('started', '시작') + '</div><div>' + esc(d.started_at || '-') + '</div></div>';
       if (d.log) h += '<div class="docname">' + esc(d.log) + '</div><pre class="log" id="log"></pre>';
+    } else if (it.kind === 'skill') {
+      h += '<h2 class="title mono">' + esc(it.cmd) + '</h2><div class="sub">' + (it.proj ? '<span class="chip">' + t('project skill', '프로젝트 스킬') + '</span>' : '<span class="chip">devkit ' + esc(PLUGIN ? PLUGIN.version : '') + '</span>') +
+        (d.user_only ? '<span class="chip" style="color:var(--yellow)">' + t('only when you invoke it', '직접 호출할 때만') + '</span>' : '') + '</div>' +
+        '<p class="desc">' + esc(d.description || '') + '</p>' +
+        '<div class="runbox">' + runBtn(it.cmd + ' ', t('Type into Claude', 'Claude에 입력')) +
+        '<span>' + (d.hint ? '<code>' + esc(it.cmd + ' ' + d.hint) + '</code>' : '') + '<em>' + t('Arguments, then Enter, are yours to add.', '인자를 붙이고 Enter는 직접 누릅니다.') + '</em></span></div>' +
+        '<div class="loc">' + esc(d.path || '') + '</div><div class="md" id="doc"></div>';
     } else if (it.kind === 'chk') {
       var c = CHECK[d.id] || [d.id, ''];
       h += '<h2 class="title">' + esc(c[0]) + '</h2><div class="sub"><span class="chip" style="color:' + (d.ok ? 'var(--green)' : 'var(--dim)') + '">' + (d.ok ? t('present', '있음') : t('missing', '없음')) + '</span>' +
         (d.detail ? '<span class="chip">' + esc(d.detail) + '</span>' : '') + '</div>' + (d.path ? '<div class="loc">' + esc(d.path) + '</div>' : '') +
-        '<div class="hint">' + (d.ok ? t('Set up by', '이 항목을 만드는 곳') : t('To set it up', '세팅하려면')) + ' → <code>' + esc(c[1]) + '</code></div>';
+        '<div class="hint">' + (d.ok ? t('Set up by', '이 항목을 만드는 곳') : t('To set it up', '세팅하려면')) + ' → <code>' + esc(c[1]) + '</code>' +
+        (c[1].charAt(0) === '/' ? ' ' + runBtn(c[1] + ' ', t('Type into Claude', 'Claude에 입력')) : '') + '</div>';
     } else if (it.kind === 'run') {
       h += '<h2 class="title">' + esc(d.kind) + ' ' + verdict(d.verdict) + '</h2><div class="loc">' + esc(d.path) + '</div><pre class="log" id="raw"></pre>';
     }
@@ -367,6 +436,10 @@
     if ((it.kind === 'task' && d.doc) || it.kind === 'doc') loadInto('doc', it.kind === 'task' ? d.doc : d.path, {}, key);
     if (it.kind === 'svc' && d.log) loadInto('log', d.log, { tail: 300, raw: true }, key);
     if (it.kind === 'run') loadInto('raw', d.path, { raw: true }, key);
+    if (it.kind === 'skill') {
+      var got = it.proj ? invoke('read_text', { root: S.cur, path: d.path, tail: null }) : invoke('read_skill', { name: d.name });
+      got.then(function (text) { var box = el('doc'); if (box && S.prevKey === key) box.innerHTML = window.kitMd.render(text.replace(/^---\n[\s\S]*?\n---\n/, '')); }, function (e) { var box = el('doc'); if (box) box.textContent = String(e); });
+    }
   }
 
   function pick() { invoke('pick_folder').then(function (p) { if (p) addPath(p); }); }
@@ -387,6 +460,16 @@
     var pr = e.target.closest('.proj');
     if (pr) select(pr.getAttribute('data-path'));
   });
+  // Run buttons type the command into this project's Claude session (a new one if none); Enter stays with the user.
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-run]');
+    if (!b || !S.cur) return;
+    e.preventDefault(); e.stopPropagation();
+    var cmd = b.getAttribute('data-run');
+    window.kitTerm.sendToClaude(S.cur, cmd.slice(-1) === ' ' ? cmd : cmd + ' ');
+    toast(t('Typed into Claude: ', 'Claude에 입력: ') + cmd.trim());
+    renderSide();
+  }, true);
   el('tabs').addEventListener('click', function (e) {
     var b = e.target.closest('[data-tab]');
     if (b) setTab(b.getAttribute('data-tab'));
@@ -398,6 +481,8 @@
     render();
   });
   el('list').addEventListener('click', function (e) {
+    var fd = e.target.closest('[data-fold]');
+    if (fd) { e.stopPropagation(); toggleFold(fd.getAttribute('data-fold')); return; }
     var r = e.target.closest('.row');
     if (!r) return;
     S.sel[S.cur + '|' + S.tab] = r.getAttribute('data-key');
@@ -406,7 +491,7 @@
   });
   function setTab(tab) { S.tab = tab; S.prevKey = ''; render(); }
   function move(dir) {
-    var its = items(), key = selKey(), i = 0;
+    var its = shown(items()), key = selKey(), i = 0;
     for (var k = 0; k < its.length; k++) if (its[k].key === key) i = k;
     i = Math.max(0, Math.min(its.length - 1, i + dir));
     if (!its[i]) return;
@@ -499,7 +584,7 @@
       if (k === 't') { e.preventDefault(); e.stopPropagation(); window.kitTerm.open(S.cur, S.cur, e.shiftKey ? null : 'claude'); renderSide(); return; }
       if (k === 'w') { e.preventDefault(); e.stopPropagation(); window.kitTerm.closeActive(); renderSide(); return; }
       if (k === 'b') { e.preventDefault(); e.stopPropagation(); togglePanel(); return; }
-      if (k === 'r') { e.preventDefault(); e.stopPropagation(); refresh(S.cur, true); return; }
+      if (k === 'r') { e.preventDefault(); e.stopPropagation(); refresh(S.cur, true); loadPlugin(); return; }
       if (e.shiftKey && (e.key === ']' || e.key === '[' || e.key === '}' || e.key === '{')) { e.preventDefault(); window.kitTerm.step(e.key === ']' || e.key === '}' ? 1 : -1); return; }
     }
     if (e.target && e.target.closest && !e.target.closest('#panel')) return; // terminal and sidebar keep their keys
@@ -513,7 +598,7 @@
     if (meta || e.altKey) return;
     if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); move(1); }
     else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); move(-1); }
-    else if (e.key >= '1' && e.key <= '4') setTab(TABS[+e.key - 1][0]);
+    else if (e.key >= '1' && e.key <= String(TABS.length)) setTab(TABS[+e.key - 1][0]);
     else if (e.key === '/') { e.preventDefault(); el('q').focus(); }
     else if (e.key === 'Escape') { S.filter = ''; S.stage = null; if (el('q')) el('q').value = ''; render(); }
   }, true);
@@ -574,6 +659,7 @@
   });
 
   window.kitTerm.init(function () { renderSide(); });
+  loadPlugin();
   invoke('load_projects').then(function (list) {
     S.projects = list || [];
     S.cur = S.projects.length ? S.projects[0].path : null;

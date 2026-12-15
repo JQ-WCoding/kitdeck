@@ -56,6 +56,23 @@ async fn read_text(root: String, path: String, tail: Option<usize>) -> Result<St
     })
 }
 
+#[tauri::command]
+async fn devkit_plugin() -> Option<kitdeck_core::Plugin> {
+    kitdeck_core::devkit_plugin()
+}
+
+/// Reads one devkit skill's SKILL.md by name (names come from devkit_plugin; nothing else is reachable).
+#[tauri::command]
+async fn read_skill(name: String) -> Result<String, String> {
+    let p = kitdeck_core::devkit_plugin().ok_or("devkit plugin not installed")?;
+    let s = p
+        .skills
+        .iter()
+        .find(|s| s.name == name)
+        .ok_or("no such skill")?;
+    Ok(kitdeck_core::read_text(Path::new(&s.path)))
+}
+
 fn projects_file(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app
         .path()
@@ -118,7 +135,9 @@ fn main() {
             pty::pty_open,
             pty::pty_write,
             pty::pty_resize,
-            pty::pty_close
+            pty::pty_close,
+            devkit_plugin,
+            read_skill
         ])
         .build(tauri::generate_context!())
         .expect("kitdeck failed to start");

@@ -62,7 +62,7 @@
     try { fit.fit(); } catch (e) { /* first layout */ }
     var ch = new T.core.Channel();
     ch.onmessage = function (m) {
-      if (m.data != null) term.write(m.data);
+      if (m.data != null) { term.write(m.data); if (s.pending) typeWhenQuiet(s); }
       if (m.exit) { s.alive = false; term.write('\r\n\x1b[2m[' + t('session ended', '세션 종료') + ']\x1b[0m\r\n'); render(); onChange(); }
     };
     invoke('pty_open', { cwd: cwd, cmd: s.cmd, cols: term.cols, rows: term.rows, onEvent: ch }).then(function (id) {
@@ -72,6 +72,17 @@
       onChange();
     }, function (e) { s.alive = false; term.write('kitdeck: ' + e + '\r\n'); render(); });
     return s;
+  }
+
+  // A new Claude session takes typed input only once its screen is up: wait until output has been
+  // quiet for a moment, and at least 2.5 s after start.
+  function typeWhenQuiet(s) {
+    clearTimeout(s.pt);
+    s.pt = setTimeout(function () {
+      if (!s.pending || s.id == null || !s.alive) return;
+      if (Date.now() - s.t0 < 2500) return typeWhenQuiet(s);
+      invoke('pty_write', { id: s.id, data: s.pending }); s.pending = null;
+    }, 900);
   }
 
   function close(s) {
@@ -138,6 +149,14 @@
       show(list[(i + dir + list.length) % list.length]);
     },
     fit: fitActive,
+    sendToClaude: function (proj, text) {
+      var a = byUid(active[proj]);
+      var c = a && a.alive && a.cmd === 'claude' && a.project === proj ? a :
+        sessions.filter(function (x) { return x.project === proj && x.alive && x.cmd === 'claude'; }).pop();
+      if (c && c.id != null) { show(c); invoke('pty_write', { id: c.id, data: text }); return; }
+      var s = open(proj, proj, 'claude');
+      s.pending = text; s.t0 = Date.now();
+    },
     retheme: function () {
       var th = theme(), f = font();
       sessions.forEach(function (s) { s.term.options.theme = th; s.term.options.fontFamily = f; });

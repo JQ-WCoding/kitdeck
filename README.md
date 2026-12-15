@@ -34,6 +34,8 @@ Add a project with **+ 프로젝트 추가 / Add project** or by dropping a fold
 | `⌘R` | refresh the panel now (files every 2 s, Git every 15 s, other projects every 30 s) |
 | `1`-`4` `↑`/`↓` `/` | panel tabs, move, filter — when the panel has focus |
 
+Tabs: Tasks (each `.devkit/work/<task>` with its stage and run records), Rules (the router tree), Skills (installed devkit skills grouped by workflow step, plus this project's `.claude/skills`; the play button types the command into the project's Claude session, opening one if needed, and leaves arguments and Enter to you), Run (worktrees and run-app services) and Setup (what devkit set up; missing items have a play button for the skill that sets them up). Group headers and rule-tree nodes fold; folds are remembered.
+
 Splits: drag the edges between the sidebar, the terminal and the panel, and between the panel's list and preview; sizes are remembered and a double-click resets one. Drag the window by its top bar (the empty part of the tab strip and the panel header).
 
 Font: the UI uses the system font (Apple SD Gothic Neo / Segoe UI and Malgun Gothic); Paperlogy (OFL-1.1, `ui/fonts`) can be picked from the palette menu.

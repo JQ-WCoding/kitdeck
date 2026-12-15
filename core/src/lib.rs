@@ -421,6 +421,76 @@ fn doc(group: &'static str, name: String, path: &Path) -> Doc {
     }
 }
 
+/// The installed devkit Claude Code plugin and its skills (global, not per repo).
+#[derive(Serialize, Clone, Debug)]
+pub struct Plugin {
+    pub version: String,
+    pub root: String,
+    pub skills: Vec<SkillInfo>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct SkillInfo {
+    pub name: String,
+    pub description: String,
+    /// argument-hint from the front matter ("" when none).
+    pub hint: String,
+    /// disable-model-invocation: only the user starts it (a slash command).
+    pub user_only: bool,
+    pub path: String,
+}
+
+/// Reads ~/.claude/plugins/installed_plugins.json for a devkit@… entry.
+pub fn devkit_plugin() -> Option<Plugin> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    devkit_plugin_from(&Path::new(&home).join(".claude/plugins/installed_plugins.json"))
+}
+
+pub fn devkit_plugin_from(index: &Path) -> Option<Plugin> {
+    let v: serde_json::Value = serde_json::from_slice(&fs::read(index).ok()?).ok()?;
+    let plugins = v.get("plugins").unwrap_or(&v).as_object()?;
+    let (_, entries) = plugins.iter().find(|(k, _)| k.starts_with("devkit@"))?;
+    let e = entries.as_array()?.first()?;
+    let root = PathBuf::from(e.get("installPath")?.as_str()?);
+    let mut skills = Vec::new();
+    for dir in subdirs(&root.join("skills")) {
+        let p = dir.join("SKILL.md");
+        if !p.is_file() {
+            continue;
+        }
+        let text = read_text(&p);
+        let (front, _) = split_front_matter(&text);
+        let field = |k: &str| {
+            front
+                .lines()
+                .find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix(':')))
+                .map(|v| v.trim().trim_matches('"').to_string())
+                .unwrap_or_default()
+        };
+        let name = field("name");
+        skills.push(SkillInfo {
+            name: if name.is_empty() {
+                file_name(&dir)
+            } else {
+                name
+            },
+            description: field("description"),
+            hint: field("argument-hint"),
+            user_only: field("disable-model-invocation") == "true",
+            path: show(&p),
+        });
+    }
+    Some(Plugin {
+        version: e
+            .get("version")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        root: show(&root),
+        skills,
+    })
+}
+
 fn split_front_matter(text: &str) -> (&str, &str) {
     if let Some(rest) = text.strip_prefix("---\n") {
         if let Some(end) = rest.find("\n---") {
@@ -1160,6 +1230,34 @@ mod tests {
             before == (fs::read(&index).unwrap(), mtime(&index)),
             "index rewritten"
         );
+    }
+
+    #[test]
+    fn devkit_plugin_lists_skills() {
+        let f = Fixture::new("plugin");
+        f.put("plug/skills/pr-publish/SKILL.md", "---\nname: pr-publish\ndescription: Open a PR\nargument-hint: \"[source] [target]\"\n---\n# body\n");
+        f.put(
+            "plug/skills/check/SKILL.md",
+            "---\nname: check\ndescription: Run checks\ndisable-model-invocation: true\n---\n",
+        );
+        f.put("plug/skills/notes/README.md", "no skill here\n");
+        let root = f.0.join("plug");
+        f.put("index.json", &format!("{{\"version\":2,\"plugins\":{{\"other@x\":[],\"devkit@devkit\":[{{\"installPath\":{},\"version\":\"0.19.0\"}}]}}}}", serde_json::to_string(&root.to_string_lossy()).unwrap()));
+        let p = devkit_plugin_from(&f.0.join("index.json")).expect("plugin");
+        assert_eq!(p.version, "0.19.0");
+        let names: Vec<_> = p
+            .skills
+            .iter()
+            .map(|s| (s.name.as_str(), s.hint.as_str(), s.user_only))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("check", "", true),
+                ("pr-publish", "[source] [target]", false)
+            ]
+        );
+        assert!(devkit_plugin_from(&f.0.join("missing.json")).is_none());
     }
 
     #[test]
