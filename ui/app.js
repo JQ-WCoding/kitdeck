@@ -318,6 +318,13 @@
     renderPreview();
   }
 
+  // pulsing dot per Claude session at work in this project, amber when one waits for you
+  function busyDots(path) {
+    var b = window.kitTerm.busyProject(path), w = window.kitTerm.waitingProject(path), h = '';
+    for (var i = 0; i < Math.min(b, 4); i++) h += '<i></i>';
+    for (var j = 0; j < Math.min(w, 4); j++) h += '<i class="w"></i>';
+    return h ? '<span class="busy" title="' + esc(b + t(' working, ', '개 작업 중, ') + w + t(' waiting for you', '개 입력 대기')) + '">' + h + '</span>' : '';
+  }
   function renderSide() {
     el('projects').innerHTML = S.projects.map(function (p) {
       var s = S.snaps[p.path], err = S.errors[p.path];
@@ -341,7 +348,7 @@
         }).join('') + '</div>';
       }
       return '<div class="proj' + (p.path === S.cur ? ' on' : '') + '" data-path="' + esc(p.path) + '" title="' + esc(p.path) + '"><div class="name"><span class="ini">' + esc(base(p.path).replace(/[^A-Za-z0-9가-힣]/g, '').slice(0, 2)) +
-        (window.kitTerm.countProject(p.path) ? '<i></i>' : '') + '</span><span class="nm">' + esc(base(p.path)) + '</span>' +
+        (window.kitTerm.countProject(p.path) ? '<i></i>' : '') + '</span><span class="nm">' + esc(base(p.path)) + '</span>' + busyDots(p.path) +
         '</div><div class="meta">' + meta + '</div>' + bar + wts + '<button class="x" data-rm="' + esc(p.path) + '" title="' + t('Remove from list', '목록에서 빼기') + '">' + ic('x', 's') + '</button></div>';
     }).join('');
   }

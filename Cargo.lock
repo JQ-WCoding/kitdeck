@@ -1546,7 +1546,7 @@ dependencies = [
 
 [[package]]
 name = "kitdeck"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "kitdeck-core",
  "serde_json",
@@ -1554,7 +1554,7 @@ dependencies = [
 
 [[package]]
 name = "kitdeck-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "kitdeck-core",
  "portable-pty",
@@ -1567,7 +1567,7 @@ dependencies = [
 
 [[package]]
 name = "kitdeck-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libc",
  "serde",

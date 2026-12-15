@@ -62,7 +62,7 @@
     var fit = new window.FitAddon.FitAddon();
     term.loadAddon(fit);
     term.open(el);
-    var s = { uid: ++seq, id: null, project: proj, cwd: cwd, cmd: cmd || null, title: (cmd ? cmd.split(' ')[0] : t('shell', '셸')) + ' · ' + (label || base(cwd)), term: term, fit: fit, el: el, alive: true, born: Date.now() };
+    var s = { uid: ++seq, id: null, project: proj, cwd: cwd, cmd: cmd || null, title: (cmd ? cmd.split(' ')[0] : t('shell', '셸')) + ' · ' + (label || base(cwd)), term: term, fit: fit, el: el, alive: true, born: Date.now(), sid: 'kd' + Date.now().toString(36) + '-' + (seq) };
     sessions.push(s);
     show(s);
     try { fit.fit(); } catch (e) { /* first layout */ }
@@ -76,7 +76,7 @@
         term.write('\r\n\x1b[2m[' + t('session ended', '세션 종료') + ']\x1b[0m\r\n'); render(); onChange();
       }
     };
-    invoke('pty_open', { cwd: cwd, cmd: s.cmd, cols: term.cols, rows: term.rows, onEvent: ch }).then(function (id) {
+    invoke('pty_open', { cwd: cwd, cmd: s.cmd, session: s.sid, cols: term.cols, rows: term.rows, onEvent: ch }).then(function (id) {
       s.id = id;
       term.onData(function (d) { if (s.alive) invoke('pty_write', { id: id, data: d }); });
       term.onResize(function (sz) { if (s.alive) invoke('pty_resize', { id: id, cols: sz.cols, rows: sz.rows }); });
@@ -98,6 +98,8 @@
 
   function close(s) {
     if (s.id != null && s.alive) invoke('pty_close', { id: s.id });
+    invoke('session_forget', { session: s.sid });
+    delete STATUS[s.sid];
     s.term.dispose();
     s.el.remove();
     sessions = sessions.filter(function (x) { return x !== s; });
@@ -109,11 +111,61 @@
     onChange();
   }
 
+  // What each session is doing, from devkit's kitdeck hook (<app data>/sessions/<sid>.json); empty without devkit.
+  var STATUS = {};
+  function short(name) { return (name || '').replace(/^devkit:/, ''); }
+  function since(sec) {
+    var d = Math.max(0, Math.floor(Date.now() / 1000 - sec));
+    return d < 60 ? d + t('s', '초') : d < 3600 ? Math.floor(d / 60) + t('m', '분') : Math.floor(d / 3600) + t('h', '시간');
+  }
+  function tabBadge(s) {
+    var st = STATUS[s.sid];
+    if (!st || !s.alive) return '';
+    if (st.state === 'waiting') return '<span class="sbadge wait" title="' + esc(t('Waiting for you', '입력을 기다립니다')) + '">' + t('needs you', '입력 대기') + '</span>';
+    if (st.state === 'working') return '<span class="sbadge run"><i></i>' + esc(short(st.agent) || short(st.skill) || t('working', '작업 중')) + '</span>';
+    return '';
+  }
+  function renderBar() {
+    var bar = document.getElementById('sbar');
+    if (!bar) return;
+    var s = byUid(active[project]), st = s && STATUS[s.sid], html = '';
+    if (s && st && s.alive) {
+      if (st.state === 'working') {
+        html = '<span class="sb run"><i></i>' + (st.skill ? '<b>' + esc(st.skill) + '</b> ' + t('running', '실행 중') : t('Working', '작업 중')) + '</span>' +
+          (st.agent ? '<span class="sb">' + t('agent ', '에이전트 ') + '<b>' + esc(st.agent) + '</b></span>' : '') + '<span class="sb dim">' + since(st.since) + '</span>';
+      } else if (st.state === 'waiting') {
+        html = '<span class="sb wait"><i></i>' + t('Waiting for you', '입력을 기다립니다') + '</span>' + (st.skill ? '<span class="sb dim">' + esc(st.skill) + '</span>' : '');
+      } else {
+        html = '<span class="sb idle"><i></i>' + t('Idle', '대기') + '</span>' + (st.skill ? '<span class="sb dim">' + t('last: ', '마지막: ') + esc(st.skill) + '</span>' : '');
+      }
+    } else if (s && s.alive) {
+      html = '<span class="sb dim">' + esc(s.cmd ? t('Claude session', 'Claude 세션') : t('Shell', '셸')) + ' · ' + esc(base(s.cwd)) + '</span>';
+    }
+    var others = sessions.filter(function (x) { return x !== s && x.alive && STATUS[x.sid] && STATUS[x.sid].state !== 'idle'; });
+    if (others.length) {
+      var wait = others.filter(function (x) { return STATUS[x.sid].state === 'waiting'; }).length;
+      html += '<span class="sb right">' + t('other sessions: ', '다른 세션: ') + (others.length - wait ? (others.length - wait) + t(' working', '개 작업 중') : '') +
+        (wait ? (others.length - wait ? ' · ' : '') + '<b class="w">' + wait + t(' need you', '개 입력 대기') + '</b>' : '') + '</span>';
+    }
+    if (bar.innerHTML !== html) bar.innerHTML = html;
+    if (bar.hidden !== !html) { bar.hidden = !html; requestAnimationFrame(fitActive); }
+  }
+  var lastStatus = '';
+  function pollStatus() {
+    invoke('session_status').then(function (m) {
+      var sig = JSON.stringify(m || {});
+      if (sig !== lastStatus) { lastStatus = sig; STATUS = m || {}; render(); onChange(); }
+      else renderBar();
+    }, function () {});
+  }
+  setInterval(pollStatus, 1500);
+
   function render() {
     var list = mine();
+    renderBar();
     document.getElementById('ttabs').innerHTML = list.map(function (s) {
       return '<div class="ttab' + (s.uid === active[project] ? ' on' : '') + (s.alive ? '' : ' dead') + '" data-uid="' + s.uid + '" title="' + esc(s.cwd) + '">' +
-        window.kitIc(s.cmd ? 'sparkles' : 'terminal', 's') + '<span class="dot" style="background:' + (s.alive ? 'var(--green)' : 'var(--gray)') + '"></span>' + esc(s.title) +
+        window.kitIc(s.cmd ? 'sparkles' : 'terminal', 's') + '<span class="dot" style="background:' + (s.alive ? 'var(--green)' : 'var(--gray)') + '"></span>' + esc(s.title) + tabBadge(s) +
         '<button class="tx" data-close="' + s.uid + '" title="⌘W">' + window.kitIc('x', 's') + '</button></div>';
     }).join('');
     var empty = document.getElementById('tempty');
@@ -149,6 +201,8 @@
       var hit = sessions.filter(function (s) { return s.project === proj && s.cwd === cwd && s.alive; });
       if (hit.length) show(hit[hit.length - 1]); else open(proj, cwd, null, label);
     },
+    busyProject: function (p) { return sessions.filter(function (s) { return s.project === p && s.alive && STATUS[s.sid] && STATUS[s.sid].state === 'working'; }).length; },
+    waitingProject: function (p) { return sessions.filter(function (s) { return s.project === p && s.alive && STATUS[s.sid] && STATUS[s.sid].state === 'waiting'; }).length; },
     countProject: function (p) { return sessions.filter(function (s) { return s.project === p && s.alive; }).length; },
     count: function (cwd) { return sessions.filter(function (s) { return s.cwd === cwd && s.alive; }).length; },
     closeActive: function () { var s = byUid(active[project]); if (s) close(s); },

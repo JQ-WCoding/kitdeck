@@ -9,7 +9,7 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 struct Session {
     master: Box<dyn MasterPty + Send>,
@@ -85,9 +85,12 @@ pub fn take_utf8(buf: &mut Vec<u8>) -> String {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn pty_open(
+    app: AppHandle,
     cwd: String,
     cmd: Option<String>,
+    session: Option<String>,
     cols: u16,
     rows: u16,
     on_event: Channel<PtyEvent>,
@@ -104,6 +107,11 @@ pub fn pty_open(
     c.env("TERM", "xterm-256color");
     c.env("COLORTERM", "truecolor");
     c.env("TERM_PROGRAM", "kitdeck");
+    // devkit's kitdeck hook writes this session's skill / agent / waiting state to <dir>/<session>.json
+    if let (Some(sid), Some(dir)) = (session.filter(|s| valid_session(s)), status_dir(&app)) {
+        c.env("KITDECK_SESSION", sid);
+        c.env("KITDECK_STATUS_DIR", dir);
+    }
     if std::env::var("LANG").map_or(true, |l| l.is_empty()) {
         c.env("LANG", "en_US.UTF-8");
     }
@@ -192,5 +200,58 @@ mod tests {
         buf.extend_from_slice(&bytes[4..]);
         assert_eq!(take_utf8(&mut buf), "나");
         assert!(buf.is_empty());
+    }
+}
+
+fn valid_session(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 80
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !s.starts_with('.')
+}
+
+/// Where devkit's hook leaves session status files (the app's own data folder, never a repo).
+pub fn status_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
+    app.path().app_data_dir().ok().map(|d| d.join("sessions"))
+}
+
+/// Status files from earlier runs belong to sessions that no longer exist.
+pub fn clear_status(app: &AppHandle) {
+    if let Some(d) = status_dir(app) {
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::create_dir_all(&d);
+    }
+}
+
+/// Every session's status, keyed by the id kitdeck gave it.
+#[tauri::command]
+pub fn session_status(app: AppHandle) -> HashMap<String, serde_json::Value> {
+    let mut out = HashMap::new();
+    let Some(dir) = status_dir(&app) else {
+        return out;
+    };
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(id) = name.strip_suffix(".json") else {
+            continue;
+        };
+        if !valid_session(id) {
+            continue;
+        }
+        if let Some(v) = std::fs::read(e.path())
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+        {
+            out.insert(id.to_string(), v);
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub fn session_forget(app: AppHandle, session: String) {
+    if let (true, Some(d)) = (valid_session(&session), status_dir(&app)) {
+        let _ = std::fs::remove_file(d.join(format!("{session}.json")));
     }
 }

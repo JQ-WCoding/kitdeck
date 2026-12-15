@@ -148,10 +148,16 @@ fn main() {
             pty::pty_write,
             pty::pty_resize,
             pty::pty_close,
+            pty::session_status,
+            pty::session_forget,
             devkit_plugin,
             read_skill,
             archive_tasks
         ])
+        .setup(|app| {
+            pty::clear_status(app.handle());
+            Ok(())
+        })
         .build(tauri::generate_context!())
         .expect("kitdeck failed to start");
     app.run(|handle, event| {
