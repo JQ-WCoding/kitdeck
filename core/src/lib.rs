@@ -1,7 +1,7 @@
 //! kitdeck core: reads a repo's devkit state from disk. Never writes: only reads files, runs read-only git
 //! commands and probes local ports and pids.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -71,19 +71,31 @@ pub enum Stage {
     Analyzing,
     Approved,
     Checked,
+    /// A hands-on runtime or db record (by Claude or the user).
+    Tried,
+    /// A verifier ran but the task is not done (it failed, something came after it, or a check failed).
     Verified,
-    HumanVerified,
+    Done,
 }
 
 impl Stage {
-    pub const ALL: [Stage; 6] = [
+    pub const ALL: [Stage; 7] = [
         Stage::Analyzing,
         Stage::Approved,
         Stage::Checked,
+        Stage::Tried,
         Stage::Verified,
-        Stage::HumanVerified,
+        Stage::Done,
         Stage::Other,
     ];
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Item {
+    pub name: String,
+    pub result: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -95,18 +107,43 @@ pub struct Run {
     pub commit: Option<String>,
     pub finished_at: Option<String>,
     pub by: Option<String>,
+    pub started_at: Option<String>,
+    pub items: Vec<Item>,
     pub path: String,
     /// false when the file is not a devkit.run/1 record (shown, never trusted for the stage).
     pub known: bool,
+}
+
+impl Run {
+    /// run-app up wrote "runtime" with started_at before the "up" kind existed; only it sets started_at.
+    pub fn effective_kind(&self) -> &str {
+        if self.kind == "runtime" && self.started_at.is_some() {
+            "up"
+        } else {
+            &self.kind
+        }
+    }
 }
 
 #[derive(Serialize, Clone)]
 pub struct Task {
     pub id: String,
     pub title: String,
+    /// devkit's task_status rule (skills/check/scripts/task_status.py); cases shared in tests/task_status_cases.json.
     pub stage: Stage,
-    /// Verdict of the record that set the stage.
+    /// The newest verifier's verdict, else the newest evidence record's.
     pub verdict: Option<String>,
+    /// Something was recorded (or the approved doc edited) after the newest verifier.
+    pub stale: bool,
+    /// Rows the newest verifier did not find met.
+    pub remaining: Vec<Item>,
+    pub remaining_count: usize,
+    /// A hands-on record by the user exists.
+    pub human: bool,
+    /// The kind whose newest record failed and keeps a verified task from done.
+    pub blocked_by: Option<String>,
+    /// task_status.py's last line, e.g. "STATUS: done (2 remaining)".
+    pub status_line: String,
     pub approved: bool,
     pub edited_after_approval: bool,
     pub open_questions: usize,
@@ -639,29 +676,27 @@ fn read_task(dir: &Path, sig: u128) -> Task {
     let approved = approved_p.is_file();
     let edited_after_approval =
         approved && analysis.is_file() && read_text(&analysis) != read_text(&approved_p);
-    let runs = latest_runs(&dir.join("runs"));
-    let find = |k: &str| runs.iter().find(|r| r.known && r.kind == k);
-    let by_user = runs.iter().find(|r| {
-        r.known && (r.kind == "runtime" || r.kind == "db") && r.by.as_deref() == Some("user")
-    });
-    let (stage, verdict) = if let Some(r) = by_user {
-        (Stage::HumanVerified, Some(r.verdict.clone()))
-    } else if let Some(r) = find("verifier") {
-        (Stage::Verified, Some(r.verdict.clone()))
-    } else if let Some(r) = find("checks") {
-        (Stage::Checked, Some(r.verdict.clone()))
-    } else if approved {
-        (Stage::Approved, None)
-    } else if analysis.is_file() || dir.join("plan.md").is_file() {
-        (Stage::Analyzing, None)
-    } else {
-        (Stage::Other, None)
-    };
+    let all = all_runs(&dir.join("runs"));
+    let approved_at = fs::metadata(&approved_p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as f64);
+    let has_analysis = analysis.is_file() || dir.join("plan.md").is_file();
+    let known: Vec<Run> = all.iter().filter(|r| r.known).cloned().collect();
+    let st = task_status(has_analysis, approved_at, &known);
+    let runs = latest_per_kind(all);
     Task {
         id,
         title,
-        stage,
-        verdict,
+        stage: st.stage,
+        verdict: st.verdict,
+        stale: st.stale,
+        remaining: st.remaining,
+        remaining_count: st.remaining_count,
+        human: st.human,
+        blocked_by: st.blocked_by,
+        status_line: st.line,
         approved,
         edited_after_approval,
         open_questions: open_questions(&text),
@@ -687,8 +722,8 @@ pub fn open_questions(text: &str) -> usize {
     n
 }
 
-/// Newest record per kind. Names are <UTC stamp>-<kind>[-n].json, so a reverse name sort is newest first.
-pub fn latest_runs(dir: &Path) -> Vec<Run> {
+/// Every record, oldest first. Names are <UTC stamp>-<kind>[-n].json, so a name sort is time order.
+pub fn all_runs(dir: &Path) -> Vec<Run> {
     let mut names: Vec<String> = fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -696,16 +731,32 @@ pub fn latest_runs(dir: &Path) -> Vec<Run> {
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n.ends_with(".json"))
         .collect();
-    names.sort_unstable_by_key(|n| std::cmp::Reverse(order_key(n)));
+    names.sort_unstable_by_key(|n| order_key(n));
+    names
+        .into_iter()
+        .map(|n| {
+            let kind = kind_from_name(&n);
+            read_run(&dir.join(&n), kind)
+        })
+        .collect()
+}
+
+/// Newest record per kind (legacy run-app records count as "up").
+pub fn latest_runs(dir: &Path) -> Vec<Run> {
+    latest_per_kind(all_runs(dir))
+}
+
+fn latest_per_kind(all: Vec<Run>) -> Vec<Run> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for n in names {
-        let kind = kind_from_name(&n);
-        if seen.contains(&kind) {
-            continue;
+    for r in all.into_iter().rev() {
+        let mut r = r;
+        if r.known && r.effective_kind() == "up" {
+            r.kind = "up".into();
         }
-        seen.insert(kind.clone());
-        out.push(read_run(&dir.join(&n), kind));
+        if seen.insert(r.kind.clone()) {
+            out.push(r);
+        }
     }
     out.sort_by_key(|r| {
         KIND_ORDER
@@ -755,9 +806,180 @@ fn read_run(path: &Path, kind: String) -> Run {
         commit: s("commit"),
         finished_at: s("finished_at"),
         by: s("by"),
+        started_at: s("started_at"),
+        items: v
+            .get("items")
+            .cloned()
+            .and_then(|i| serde_json::from_value(i).ok())
+            .unwrap_or_default(),
         path: show(path),
         known,
     }
+}
+
+pub struct Status {
+    pub stage: Stage,
+    pub verdict: Option<String>,
+    pub stale: bool,
+    pub remaining: Vec<Item>,
+    pub remaining_count: usize,
+    pub human: bool,
+    pub blocked_by: Option<String>,
+    pub line: String,
+}
+
+const EVIDENCE: [&str; 4] = ["checks", "runtime", "db", "baseline"];
+
+fn passing(result: &str) -> bool {
+    matches!(result.trim().to_uppercase().as_str(), "PASS" | "MET" | "OK")
+}
+
+/// Seconds since the epoch for an ISO 8601 time such as 2026-12-15T02:57:58+00:00; 0 when it does not parse.
+pub fn iso_secs(s: Option<&str>) -> f64 {
+    let Some(s) = s else { return 0.0 };
+    let b = s.as_bytes();
+    let num = |a: usize, n: usize| -> Option<i64> { s.get(a..a + n)?.parse().ok() };
+    let (Some(y), Some(mo), Some(d), Some(h), Some(mi), Some(se)) = (
+        num(0, 4),
+        num(5, 2),
+        num(8, 2),
+        num(11, 2),
+        num(14, 2),
+        num(17, 2),
+    ) else {
+        return 0.0;
+    };
+    if b.len() < 19 || b[4] != b'-' || b[10] != b'T' {
+        return 0.0;
+    }
+    let mut rest = &s[19..];
+    let mut frac = 0.0;
+    if let Some(r) = rest.strip_prefix('.') {
+        let digits: String = r.chars().take_while(|c| c.is_ascii_digit()).collect();
+        frac = format!("0.{digits}").parse().unwrap_or(0.0);
+        rest = &r[digits.len()..];
+    }
+    let off = match rest {
+        "" | "Z" => 0,
+        z if z.len() == 6 => {
+            let sign = if z.starts_with('-') { -1 } else { 1 };
+            let (Ok(oh), Ok(om)) = (z[1..3].parse::<i64>(), z[4..6].parse::<i64>()) else {
+                return 0.0;
+            };
+            sign * (oh * 3600 + om * 60)
+        }
+        _ => return 0.0,
+    };
+    // days from civil (Howard Hinnant)
+    let y2 = if mo <= 2 { y - 1 } else { y };
+    let era = if y2 >= 0 { y2 } else { y2 - 399 } / 400;
+    let yoe = y2 - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    (days * 86400 + h * 3600 + mi * 60 + se - off) as f64 + frac
+}
+
+/// devkit's task_status rule. records: devkit.run/1 records in file-name order.
+pub fn task_status(has_analysis: bool, approved_at: Option<f64>, records: &[Run]) -> Status {
+    let mut recs: Vec<(usize, &Run)> = records.iter().enumerate().collect();
+    recs.sort_by(|a, b| {
+        iso_secs(a.1.finished_at.as_deref())
+            .partial_cmp(&iso_secs(b.1.finished_at.as_deref()))
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.0.cmp(&b.0))
+    });
+    let recs: Vec<&Run> = recs.into_iter().map(|p| p.1).collect();
+    let newest = |k: &str| recs.iter().rev().find(|r| r.effective_kind() == k).copied();
+    let hands: Vec<&Run> = recs
+        .iter()
+        .copied()
+        .filter(|r| matches!(r.effective_kind(), "runtime" | "db"))
+        .collect();
+    let mut st = Status {
+        stage: Stage::Other,
+        verdict: None,
+        stale: false,
+        remaining: Vec::new(),
+        remaining_count: 0,
+        human: hands.iter().any(|r| r.by.as_deref() == Some("user")),
+        blocked_by: None,
+        line: String::new(),
+    };
+    if let Some(v) = newest("verifier") {
+        let vt = iso_secs(v.finished_at.as_deref());
+        let later = recs.iter().any(|r| {
+            EVIDENCE.contains(&r.effective_kind()) && iso_secs(r.finished_at.as_deref()) > vt
+        });
+        st.stale = later || approved_at.is_some_and(|a| a.floor() > vt);
+        st.verdict = Some(v.verdict.clone());
+        st.remaining = v
+            .items
+            .iter()
+            .filter(|i| !passing(&i.result))
+            .cloned()
+            .collect();
+        st.remaining_count = if !st.remaining.is_empty() {
+            st.remaining.len()
+        } else if v.verdict == "PARTIAL" {
+            v.summary
+                .strip_suffix(" not run")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        if let Some(h) = hands.last() {
+            if h.verdict == "FAIL" {
+                st.blocked_by = Some(h.effective_kind().to_string());
+            }
+        }
+        if newest("checks").is_some_and(|c| c.verdict == "FAIL") {
+            st.blocked_by = Some("checks".into());
+        }
+        let done = matches!(v.verdict.as_str(), "PASS" | "PARTIAL")
+            && !st.stale
+            && st.blocked_by.is_none();
+        st.stage = if done { Stage::Done } else { Stage::Verified };
+    } else {
+        st.verdict = recs
+            .iter()
+            .rev()
+            .find(|r| EVIDENCE.contains(&r.effective_kind()))
+            .map(|r| r.verdict.clone());
+        st.stage = if !hands.is_empty() {
+            Stage::Tried
+        } else if newest("checks").is_some() {
+            Stage::Checked
+        } else if approved_at.is_some() {
+            Stage::Approved
+        } else if has_analysis {
+            Stage::Analyzing
+        } else {
+            Stage::Other
+        };
+    }
+    st.line = match st.stage {
+        Stage::Done if st.remaining_count > 0 => {
+            format!("STATUS: done ({} remaining)", st.remaining_count)
+        }
+        Stage::Done => "STATUS: done".into(),
+        Stage::Verified if st.stale => "STATUS: verify again".into(),
+        Stage::Verified if st.verdict.as_deref() == Some("FAIL") => "STATUS: verify failed".into(),
+        Stage::Verified => format!(
+            "STATUS: not done ({} FAIL)",
+            st.blocked_by.clone().unwrap_or_default()
+        ),
+        s => format!(
+            "STATUS: {}",
+            serde_json::to_value(s)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default()
+        ),
+    };
+    st
 }
 
 fn services(runtime: &Path) -> Vec<Service> {
@@ -1081,7 +1303,13 @@ mod tests {
         let t4 = task(&s, "t4");
         assert_eq!(t4.stage, Stage::Approved);
         assert!(!t4.edited_after_approval);
-        assert_eq!(task(&s, "t5").stage, Stage::HumanVerified);
+        let t5 = task(&s, "t5");
+        assert_eq!(
+            t5.stage,
+            Stage::Tried,
+            "a hands-on check without a verifier"
+        );
+        assert!(t5.human);
         assert_eq!(s.loose_runs.len(), 1);
     }
 
@@ -1285,7 +1513,7 @@ mod tests {
                 .iter()
                 .find(|t| t["id"] == "t5")
                 .unwrap()["stage"],
-            "human_verified"
+            "tried"
         );
     }
 
@@ -1360,6 +1588,51 @@ mod tests {
             assert!(archive_task(&f.0, bad).is_err(), "{bad}");
         }
         assert!(Scanner::new(&f.0).scan(false).tasks.is_empty());
+    }
+
+    /// The same case file devkit's task_status_test.py reads (copied from skills/check/scripts/).
+    #[test]
+    fn task_status_matches_devkit_cases() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../tests/task_status_cases.json")).unwrap();
+        for c in cases.as_array().unwrap() {
+            let name = c["name"].as_str().unwrap();
+            let docs = &c["docs"];
+            let approved_at = docs["approved_at"].as_str().map(|s| iso_secs(Some(s)));
+            let records: Vec<Run> = c["records"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    let s = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_string);
+                    Run {
+                        kind: s("kind").unwrap(),
+                        verdict: s("verdict").unwrap(),
+                        summary: s("summary").unwrap_or_default(),
+                        branch: None,
+                        commit: None,
+                        finished_at: s("finished_at"),
+                        by: s("by"),
+                        started_at: s("started_at"),
+                        items: r
+                            .get("items")
+                            .cloned()
+                            .map(|i| serde_json::from_value(i).unwrap())
+                            .unwrap_or_default(),
+                        path: String::new(),
+                        known: true,
+                    }
+                })
+                .collect();
+            let st = task_status(docs["analysis"].as_bool().unwrap(), approved_at, &records);
+            let got = serde_json::json!({
+                "stage": st.stage, "verdict": st.verdict, "stale": st.stale, "remaining_count": st.remaining_count,
+                "human": st.human, "line": st.line,
+            });
+            for (k, want) in c["expect"].as_object().unwrap() {
+                assert_eq!(&got[k], want, "{name}: {k}");
+            }
+        }
     }
 
     #[test]

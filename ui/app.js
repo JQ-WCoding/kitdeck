@@ -11,20 +11,22 @@
   function ic(n, cls) { return '<svg class="i' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' + ((window.kitIcons || {})[n] || '') + '</svg>'; }
   window.kitIc = ic;
 
-  var STAGES = ['analyzing', 'approved', 'checked', 'verified', 'human_verified', 'other'];
+  var STAGES = ['analyzing', 'approved', 'checked', 'tried', 'verified', 'done', 'other'];
   var STAGE = {
-    analyzing: [t('analyzing', '분석 중'), 'var(--blue)'],
-    approved: [t('approved', '승인됨'), 'var(--cyan)'],
-    checked: [t('checked', '점검'), 'var(--yellow)'],
-    verified: [t('verified', '검증'), 'var(--green)'],
-    human_verified: [t('human ok', '사람 확인'), 'var(--lime)'],
+    // stages say how far a task got; a task that stops early is not shown as stuck
+    analyzing: [t('analyzed', '분석'), 'var(--muted)'],
+    approved: [t('approved', '승인'), 'var(--muted)'],
+    checked: [t('checked', '점검'), 'var(--muted)'],
+    tried: [t('tried', '동작 확인'), 'var(--cyan)'],
+    verified: [t('verified', '검증'), 'var(--yellow)'],
+    done: [t('done', '완료'), 'var(--green)'],
     other: [t('other', '기타'), 'var(--gray)']
   };
   var VERD = { PASS: 'var(--green)', FAIL: 'var(--red)', PARTIAL: 'var(--yellow)' };
   var CHECK = {
     router: [t('Router doc', '라우터 문서'), '/devkit:setup'],
     rules: [t('Rules (docs/rules)', '규칙 (docs/rules)'), '/devkit:setup'],
-    checks: [t('Check commands', '점검 명령'), '/devkit:check'],
+    checks: [t('Lint · test commands', '린트·테스트 명령'), t('/devkit:check asks for them once and writes .devkit/checks.md', '/devkit:check 첫 실행 때 한 번 확인받아 .devkit/checks.md 에 적습니다')],
     runtime: [t('App run config', '앱 실행 설정'), '/devkit:run-app'],
     guard: [t('Guard allow list', '가드 허용 목록'), t('the devkit guard hook reads .devkit/guard.json', 'devkit 가드 훅이 .devkit/guard.json 을 읽습니다')],
     peer_review: [t('Peer review config', '동료 리뷰 설정'), '/devkit:peer-review'],
@@ -81,7 +83,17 @@
   }
   function when(s) { return s ? String(s).slice(0, 16).replace('T', ' ') : ''; }
   function tint(c) { return 'color:' + c + ';background:color-mix(in srgb, ' + c + ' 16%, transparent)'; }
-  function stagePill(st) { var s = STAGE[st] || STAGE.other; return '<span class="pill" style="' + tint(s[1]) + '">' + s[0] + '</span>'; }
+  // the pill of an analysis: its status line decides the wording when a verifier ran
+  function stagePill(st, d) {
+    var s = STAGE[st] || STAGE.other, label = s[0], c = s[1];
+    if (d && st === 'verified') {
+      if (d.stale) { label = t('verify again', '재검증 필요'); c = 'var(--yellow)'; }
+      else if (d.verdict === 'FAIL') { label = t('verify failed', '검증 실패'); c = 'var(--red)'; }
+      else if (d.blocked_by) { label = (d.blocked_by === 'checks' ? t('check', '점검') : t('hands-on', '동작 확인')) + ' ' + t('failed', '실패'); c = 'var(--red)'; }
+    }
+    if (d && st === 'done' && d.remaining_count) label += ' · ' + t('left ', '남음 ') + d.remaining_count;
+    return '<span class="pill" style="' + tint(c) + '">' + esc(label) + '</span>';
+  }
   function verdict(v) {
     if (!v) return '';
     return '<span class="v" style="' + tint(VERD[v] || 'var(--gray)') + '">' + esc(v === 'PARTIAL' ? 'PART' : v) + '</span>';
@@ -138,7 +150,7 @@
         if (!tabOverride && S.stage && x.stage !== S.stage) return;
         if (!keep(x.id + ' ' + x.title)) return;
         out.push({ key: 't:' + x.id, kind: 'task', d: x, html:
-          stagePill(x.stage) + '<div style="min-width:0"><div class="t1">' + esc(x.id) + '</div><div class="t2">' + esc(x.title || '—') + '</div></div>' +
+          stagePill(x.stage, x) + '<div style="min-width:0"><div class="t1">' + esc(x.id) + '</div><div class="t2">' + esc(x.title || '—') + '</div></div>' +
           '<div class="side">' + verdict(x.verdict) + (x.open_questions ? '<span class="q">?' + x.open_questions + '</span>' : '') +
           (x.edited_after_approval ? '<span class="ed" title="' + t('edited after approval', '승인 후 수정됨') + '">✎</span>' : '') + '<span>' + age(x.updated) + '</span></div>' });
       });
@@ -165,7 +177,7 @@
         out.push({ key: 'k:' + cmd, kind: 'skill', d: k, cmd: cmd, proj: proj, group: group, html:
           '<span class="sk">' + ic(proj ? 'file-text' : 'wand-sparkles', 's') + '</span>' +
           '<div style="min-width:0"><div class="t1">' + esc(cmd) + (k.user_only ? ' <span class="uo">' + t('you run it', '직접 실행') + '</span>' : '') + '</div><div class="t2">' + esc(k.description || '') + '</div></div>' +
-          '<div class="side">' + runBtn(cmd) + '</div>' });
+          '' });
       }
       SKILL_FLOW.forEach(function (g) {
         g[2].forEach(function (n) { var k = list.filter(function (x) { return x.name === n; })[0]; if (k) { placed[n] = 1; skillRow(k, g[0], '/devkit:' + n); } });
@@ -230,13 +242,13 @@
     var weekAgo = Date.now() / 1000 - 7 * 86400, picked = 0;
     s.tasks.slice().sort(function (a, b) { return b.updated - a.updated; }).forEach(function (x) {
       if (x.updated < weekAgo || picked >= 5) return;
-      var why = x.open_questions ? t('open questions ', '확인 필요 ') + x.open_questions :
-        x.edited_after_approval ? t('edited after approval', '승인 후 수정됨') :
-        x.verdict === 'FAIL' ? t('last run failed', '마지막 실행 실패') :
-        x.stage === 'approved' ? t('approved, not checked yet', '승인됐지만 아직 점검 전') : '';
+      var why = x.stage === 'verified' && x.stale ? t('recorded after the last verify: verify again', '검증 뒤 새 기록: 재검증 필요') :
+        x.stage === 'verified' ? t('verify or a check failed', '검증 또는 점검 실패') :
+        x.open_questions ? t('open questions ', '확인 필요 ') + x.open_questions :
+        x.edited_after_approval ? t('edited after approval', '승인 후 수정됨') : '';
       if (!why) return;
       picked++;
-      row('ov_look', 'tasks', 't:' + x.id, x.verdict === 'FAIL' ? 'var(--red)' : 'var(--yellow)', esc(x.title || x.id), why, stagePill(x.stage));
+      row('ov_look', 'tasks', 't:' + x.id, x.stage === 'verified' && !x.stale ? 'var(--red)' : 'var(--yellow)', esc(x.title || x.id), why, stagePill(x.stage, x));
     });
     ruleTree(s).forEach(function (r) {
       if (r.mode !== 'none') return;
@@ -365,45 +377,44 @@
   var DONE_DAYS = 14;
   function oldDone(s) {
     var cut = Date.now() / 1000 - DONE_DAYS * 86400;
-    return s.tasks.filter(function (x) { return (x.stage === 'verified' || x.stage === 'human_verified') && x.updated < cut; });
+    return s.tasks.filter(function (x) { return x.stage === 'done' && x.updated < cut; });
   }
   function actBtn(cmd, label, icon) {
     return '<button class="act" data-act="' + esc(cmd) + '" title="' + esc(t('New Claude session: ', '새 Claude 세션: ') + cmd) + '">' + ic(icon || 'play', 's') + '<span class="al">' + esc(label) + '</span></button>';
   }
   // Which devkit step left which trace: the task row's stage comes from these, newest step wins.
+  // The devkit steps of an analysis and the record each leaves; a step not taken is quiet, not an error.
   function flow(d) {
-    function run(kinds, byUser) { return d.runs.filter(function (r) { return kinds.indexOf(r.kind) >= 0 && r.known && (!byUser || r.by === 'user'); }).pop(); }
-    var ck = run(['checks']), vf = run(['verifier']), hu = run(['runtime', 'db'], true);
+    function last(kinds) { return d.runs.filter(function (r) { return kinds.indexOf(r.kind) >= 0 && r.known; }).pop(); }
+    var ck = last(['checks']), vf = last(['verifier']), hs = last(['runtime', 'db']);
+    var doneV = d.stage === 'done' ? 'done' : d.stage === 'verified' ? (d.stale ? 'again' : 'FAIL') : 'no';
     var steps = [
-      [t('Analyze', '분석'), 'devkit:analyze', d.doc ? 'ok' : 'no', 'analysis.md'],
-      [t('Approve', '승인'), 'devkit:analyze', d.approved ? (d.edited_after_approval ? 'warn' : 'ok') : 'no', 'analysis.approved.md'],
-      [t('Build', '개발'), 'devkit:develop', 'na', t('leaves no record', '기록 없음')],
-      [t('Check', '점검'), 'devkit:check', ck ? ck.verdict : 'no', 'checks'],
-      [t('Verify', '검증'), 'devkit:verifier', vf ? vf.verdict : 'no', 'verifier'],
-      [t('By hand', '사람 확인'), 'devkit:run-app', hu ? hu.verdict : 'no', 'runtime / db --by user']
+      [t('Analyze', '분석'), 'analyze', d.doc ? 'ok' : 'no', 'analysis.md'],
+      [t('Approve', '승인'), 'analyze', d.approved ? (d.edited_after_approval ? 'warn' : 'ok') : 'no', 'analysis.approved.md'],
+      [t('Build', '개발'), 'develop', 'na', t('leaves no record', '기록 없음')],
+      [t('Check', '점검'), 'check', ck ? ck.verdict : 'no', 'checks'],
+      [t('Try', '동작 확인'), 'run-app', hs ? hs.verdict : 'no', 'runtime / db' + (d.human ? ' · 👤' : '')],
+      [t('Verify', '검증'), 'verifier', vf ? vf.verdict : 'no', 'verifier'],
+      [t('Done', '완료'), 'task_status', doneV, d.status_line || '']
     ];
-    var col = { ok: 'var(--green)', PASS: 'var(--green)', warn: 'var(--violet)', PARTIAL: 'var(--yellow)', FAIL: 'var(--red)', na: 'var(--dim)', no: 'var(--line)' };
+    var col = { ok: 'var(--green)', done: 'var(--green)', PASS: 'var(--green)', warn: 'var(--violet)', PARTIAL: 'var(--yellow)', FAIL: 'var(--red)', again: 'var(--yellow)', na: 'var(--dim)', no: 'var(--line)' };
+    var word = { PARTIAL: 'PART', PASS: 'PASS', FAIL: 'FAIL', again: t('again', '다시'), done: d.remaining_count ? t('left ', '남음 ') + d.remaining_count : '✓' };
     return '<div class="flow">' + steps.map(function (st) {
       var c = col[st[2]] || 'var(--gray)', on = st[2] !== 'no' && st[2] !== 'na';
-      return '<div class="fs' + (on ? ' on' : '') + '" style="--fc:' + c + '" title="' + esc(st[1] + ' → ' + st[3]) + '"><i></i><b>' + esc(st[0]) + '</b><span>' + esc(st[1].replace('devkit:', '')) + '</span>' +
-        (st[2] === 'PARTIAL' || st[2] === 'FAIL' || st[2] === 'PASS' ? '<em>' + (st[2] === 'PARTIAL' ? 'PART' : st[2]) + '</em>' : '') + '</div>';
-    }).join('') + '</div>';
+      return '<div class="fs' + (on ? ' on' : '') + '" style="--fc:' + c + '" title="' + esc(st[1] + ' → ' + st[3]) + '"><i></i><b>' + esc(st[0]) + (st[0] === t('Try', '동작 확인') && d.human ? ' 👤' : '') + '</b><span>' + esc(st[1]) + '</span>' +
+        (word[st[2]] ? '<em>' + word[st[2]] + '</em>' : '') + '</div>';
+    }).join('') + '</div>' +
+      (d.remaining && d.remaining.length ? '<div class="remain"><span>' + t('Left to check', '남은 확인') + '</span>' + d.remaining.map(function (r) { return '<div><b>' + esc(r.name) + '</b> <em>' + esc(r.result) + '</em>' + (r.detail ? ' — ' + esc(r.detail) : '') + '</div>'; }).join('') + '</div>' : '') +
+      (d.stage === 'verified' && d.stale ? '<div class="remain"><span>' + t('Recorded after the last verifier run: run devkit:verifier again to settle it.', '마지막 검증 뒤에 새 기록이 있습니다. devkit:verifier 를 다시 돌리면 정리됩니다.') + '</span></div>' : '');
   }
   function renderActions(s) {
     var a = el('actions'), html = '';
     if (s && S.tab === 'setup') {
-      var seen = {};
-      s.setup.forEach(function (c) {
-        var cmd = (CHECK[c.id] || [])[1];
-        if (c.ok || !cmd || cmd.charAt(0) !== '/' || seen[cmd]) return;
-        seen[cmd] = 1;
-        html += actBtn(cmd, (CHECK[c.id] || [c.id])[0] + ' ' + t('set up', '세팅'), 'settings');
-      });
-      html += actBtn('/devkit:setup', t('Review setup', '세팅 다시 보기'), 'refresh-cw');
+      html += actBtn('/devkit:setup', s.setup.every(function (c) { return c.ok; }) ? t('Review setup', '세팅 다시 보기') : t('Set up what is missing', '빠진 세팅 채우기'), 'settings');
     } else if (s && S.tab === 'rules') {
       html += '<div class="legend">' + loadBadge('always') + t('loaded at start', '시작 때 읽힘') + loadBadge('demand') + t('opened when needed', '필요할 때 열림') + loadBadge('none') + t('likely never read', '읽히지 않을 수 있음') + '</div>';
     } else if (s && S.tab === 'run') {
-      html += actBtn('/devkit:run-app up', t('Start app', '앱 띄우기'), 'play') + actBtn('/devkit:run-app status', t('Status', '상태'), 'server') + actBtn('/devkit:run-app down', t('Stop app', '앱 멈추기'), 'x');
+      html += s.services.some(function (v) { return v.up; }) ? actBtn('/devkit:run-app down', t('Stop app', '앱 멈추기'), 'x') : actBtn('/devkit:run-app up', t('Start app', '앱 띄우기'), 'play');
     } else if (s && S.tab === 'tasks') {
       var old = oldDone(s);
       if (old.length) html += '<button class="act warn" data-archive-old="1" title="' + esc(t('Moves to .devkit/archive', '.devkit/archive 로 옮깁니다')) + '">' + ic('folder-plus', 's') +
@@ -511,7 +522,7 @@
 
     var h = '';
     if (it.kind === 'task') {
-      h += '<h2 class="title">' + esc(d.title || d.id) + '</h2><div class="sub">' + stagePill(d.stage) + verdict(d.verdict) +
+      h += '<h2 class="title">' + esc(d.title || d.id) + '</h2><div class="sub">' + stagePill(d.stage, d) + verdict(d.verdict) +
         (d.approved ? '<span class="chip">' + t('approved copy', '승인본 있음') + '</span>' : '') +
         (d.edited_after_approval ? '<span class="chip" style="color:var(--violet)">✎ ' + t('edited after approval', '승인 후 수정됨') + '</span>' : '') +
         (d.open_questions ? '<span class="chip" style="color:var(--yellow)">' + t('open questions', '확인 필요') + ' ' + d.open_questions + '</span>' : '') +
@@ -549,7 +560,7 @@
       h += '<h2 class="title mono">' + esc(it.cmd) + '</h2><div class="sub">' + (it.proj ? '<span class="chip">' + t('project skill', '프로젝트 스킬') + '</span>' : '<span class="chip">devkit ' + esc(PLUGIN ? PLUGIN.version : '') + '</span>') +
         (d.user_only ? '<span class="chip" style="color:var(--yellow)">' + t('only when you invoke it', '직접 호출할 때만') + '</span>' : '') + '</div>' +
         '<p class="desc">' + esc(d.description || '') + '</p>' +
-        '<div class="runbox">' + runBtn(it.cmd + ' ', t('Type into Claude', 'Claude에 입력')) + actBtn(it.cmd, t('Own session', '새 세션에서 실행')) +
+        '<div class="runbox">' + runBtn(it.cmd + ' ', t('Type into Claude', 'Claude에 입력')) +
         '<span>' + (d.hint ? '<code>' + esc(it.cmd + ' ' + d.hint) + '</code>' : '') + '<em>' + t('Arguments, then Enter, are yours to add.', '인자를 붙이고 Enter는 직접 누릅니다.') + '</em></span></div>' +
         '<div class="loc">' + esc(d.path || '') + '</div><div class="md" id="doc"></div>';
     } else if (it.kind === 'chk') {
@@ -741,14 +752,14 @@
   });
   renderThemeBtn();
 
-  // Sidebar: full, a narrow rail of project initials, or hidden (Shift+Cmd+B). Remembered.
+  // Sidebar: full, a narrow rail of project initials, or hidden (Cmd+B). Remembered.
   function sideMode(m) {
     document.body.classList.toggle('siderail', m === 'rail');
     document.body.classList.toggle('noside', m === 'hidden');
     localStorage.setItem('kd.side', m);
     el('sideBtn').innerHTML = ic(m === 'rail' ? 'panel-left' : 'panel-left-close');
     el('showSide').innerHTML = ic('panel-left');
-    el('sideBtn').title = m === 'rail' ? t('Expand sidebar', '사이드바 펼치기') : t('Collapse sidebar (Shift+Cmd+B hides it)', '사이드바 접기 (⇧⌘B 숨기기)');
+    el('sideBtn').title = m === 'rail' ? t('Expand sidebar', '사이드바 펼치기') : t('Collapse sidebar (Cmd+B hides it)', '사이드바 접기 (⌘B 숨기기)');
     setTimeout(window.kitTerm.fit, 50);
   }
   function curSide() { return document.body.classList.contains('noside') ? 'hidden' : document.body.classList.contains('siderail') ? 'rail' : 'full'; }
@@ -768,8 +779,9 @@
       var k = e.key.toLowerCase();
       if (k === 't') { e.preventDefault(); e.stopPropagation(); window.kitTerm.open(S.cur, S.cur, e.shiftKey ? null : 'claude'); renderSide(); return; }
       if (k === 'w') { e.preventDefault(); e.stopPropagation(); window.kitTerm.closeActive(); renderSide(); return; }
-      if (k === 'b' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); sideMode(curSide() === 'hidden' ? 'full' : 'hidden'); return; }
-      if (k === 'b') { e.preventDefault(); e.stopPropagation(); togglePanel(); return; }
+      // Cmd+B: left sidebar (like most editors); Option+Cmd+B: right panel
+      if ((k === 'b' || e.code === 'KeyB') && e.altKey) { e.preventDefault(); e.stopPropagation(); togglePanel(); return; }
+      if (k === 'b') { e.preventDefault(); e.stopPropagation(); sideMode(curSide() === 'hidden' ? 'full' : 'hidden'); return; }
       if (k === 'r') { e.preventDefault(); e.stopPropagation(); refresh(S.cur, true); loadPlugin(); return; }
       if (e.shiftKey && (e.key === ']' || e.key === '[' || e.key === '}' || e.key === '{')) { e.preventDefault(); window.kitTerm.step(e.key === ']' || e.key === '}' ? 1 : -1); return; }
     }

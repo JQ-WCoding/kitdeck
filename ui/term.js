@@ -121,7 +121,7 @@
     if (!empty.hidden) {
       empty.innerHTML = '<h2>' + esc(base(project)) + '</h2><div>' + t('Start a session in this project', '이 프로젝트에서 세션을 시작하세요') + '</div>' +
         '<div class="row2"><button class="primary" data-start="claude">' + window.kitIc('sparkles') + 'Claude</button><button data-start="">' + window.kitIc('terminal') + t('Shell', '셸') + '</button></div>' +
-        '<div class="keys"><span><kbd>⌘T</kbd>Claude</span><span><kbd>⇧⌘T</kbd>' + t('shell', '셸') + '</span><span><kbd>⌘B</kbd>' + t('panel', '패널') + '</span><span><kbd>⌘ +/−</kbd>' + t('zoom', '확대') + '</span></div>';
+        '<div class="keys"><span><kbd>⌘T</kbd>Claude</span><span><kbd>⇧⌘T</kbd>' + t('shell', '셸') + '</span><span><kbd>⌘B</kbd>' + t('sidebar', '사이드바') + '</span><span><kbd>⌥⌘B</kbd>' + t('panel', '패널') + '</span><span><kbd>⌘ +/−</kbd>' + t('zoom', '확대') + '</span></div>';
     }
   }
 

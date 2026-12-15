@@ -1,0 +1,363 @@
+[
+  {
+    "name": "analysis only",
+    "docs": {
+      "analysis": true,
+      "approved_at": null
+    },
+    "records": [],
+    "expect": {
+      "stage": "analyzing",
+      "line": "STATUS: analyzing"
+    }
+  },
+  {
+    "name": "approved, nothing run yet is a stage, not a stop",
+    "docs": {
+      "analysis": true,
+      "approved_at": "2026-12-15T01:00:00+00:00"
+    },
+    "records": [],
+    "expect": {
+      "stage": "approved",
+      "line": "STATUS: approved"
+    }
+  },
+  {
+    "name": "run-app up alone is not evidence",
+    "docs": {
+      "analysis": true,
+      "approved_at": "2026-12-15T01:00:00+00:00"
+    },
+    "records": [
+      {
+        "kind": "up",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:00:00+00:00"
+      }
+    ],
+    "expect": {
+      "stage": "approved",
+      "verdict": null,
+      "line": "STATUS: approved"
+    }
+  },
+  {
+    "name": "checks only",
+    "docs": {
+      "analysis": true,
+      "approved_at": "2026-12-15T01:00:00+00:00"
+    },
+    "records": [
+      {
+        "kind": "checks",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:00:00+00:00"
+      }
+    ],
+    "expect": {
+      "stage": "checked",
+      "verdict": "PASS",
+      "line": "STATUS: checked"
+    }
+  },
+  {
+    "name": "hands-on by Claude",
+    "docs": {
+      "analysis": true,
+      "approved_at": "2026-12-15T01:00:00+00:00"
+    },
+    "records": [
+      {
+        "kind": "checks",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:00:00+00:00"
+      },
+      {
+        "kind": "runtime",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:10:00+00:00"
+      }
+    ],
+    "expect": {
+      "stage": "tried",
+      "human": false,
+      "line": "STATUS: tried"
+    }
+  },
+  {
+    "name": "hands-on by the user marks human",
+    "docs": {
+      "analysis": true,
+      "approved_at": "2026-12-15T01:00:00+00:00"
+    },
+    "records": [
+      {
+        "kind": "runtime",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:10:00+00:00",
+        "by": "user"
+      }
+    ],
+    "expect": {
+      "stage": "tried",
+      "human": true,
+      "line": "STATUS: tried"
+    }
+  },
+  {
+    "name": "verifier PASS last: done",
+    "docs": {
+      "analysis": true,
+      "approved_at": "2026-12-15T01:00:00+00:00"
+    },
+    "records": [
+      {
+        "kind": "checks",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:00:00+00:00"
+      },
+      {
+        "kind": "runtime",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:10:00+00:00"
+      },
+      {
+        "kind": "verifier",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:20:00+00:00"
+      }
+    ],
+    "expect": {
+      "stage": "done",
+      "verdict": "PASS",
+      "stale": false,
+      "line": "STATUS: done"
+    }
+  },
+  {
+    "name": "verifier PARTIAL with rows: done with remaining",
+    "docs": {
+      "analysis": true,
+      "approved_at": "2026-12-15T01:00:00+00:00"
+    },
+    "records": [
+      {
+        "kind": "runtime",
+        "verdict": "PARTIAL",
+        "finished_at": "2026-12-15T02:10:00+00:00"
+      },
+      {
+        "kind": "verifier",
+        "verdict": "PARTIAL",
+        "finished_at": "2026-12-15T02:20:00+00:00",
+        "summary": "2 not run",
+        "items": [
+          {
+            "name": "R9",
+            "result": "not run"
+          },
+          {
+            "name": "R10",
+            "result": "not run"
+          },
+          {
+            "name": "R1",
+            "result": "met"
+          }
+        ]
+      }
+    ],
+    "expect": {
+      "stage": "done",
+      "verdict": "PARTIAL",
+      "remaining_count": 2,
+      "line": "STATUS: done (2 remaining)"
+    }
+  },
+  {
+    "name": "legacy verifier PARTIAL without rows counts from the summary",
+    "docs": {
+      "analysis": true,
+      "approved_at": null
+    },
+    "records": [
+      {
+        "kind": "verifier",
+        "verdict": "PARTIAL",
+        "finished_at": "2026-12-15T02:20:00+00:00",
+        "summary": "3 not run"
+      }
+    ],
+    "expect": {
+      "stage": "done",
+      "remaining_count": 3,
+      "line": "STATUS: done (3 remaining)"
+    }
+  },
+  {
+    "name": "field case 2026-12-15: hands-on after the verifier means verify again",
+    "docs": {
+      "analysis": true,
+      "approved_at": "2026-12-15T02:50:00+00:00"
+    },
+    "records": [
+      {
+        "kind": "checks",
+        "verdict": "PARTIAL",
+        "finished_at": "2026-12-15T02:56:13+00:00",
+        "summary": "1 not run"
+      },
+      {
+        "kind": "runtime",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:56:28+00:00",
+        "started_at": "2026-12-15T02:56:19+00:00",
+        "summary": "2 service(s) ready on instance main"
+      },
+      {
+        "kind": "verifier",
+        "verdict": "PARTIAL",
+        "finished_at": "2026-12-15T02:57:58+00:00",
+        "summary": "3 not run"
+      },
+      {
+        "kind": "db",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:57:58+00:00"
+      },
+      {
+        "kind": "runtime",
+        "verdict": "PARTIAL",
+        "finished_at": "2026-12-15T03:07:58+00:00",
+        "items": [
+          {
+            "name": "R10 PDA login userName",
+            "result": "not run"
+          }
+        ]
+      },
+      {
+        "kind": "runtime",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T03:39:51+00:00",
+        "started_at": "2026-12-15T03:39:43+00:00"
+      }
+    ],
+    "expect": {
+      "stage": "verified",
+      "verdict": "PARTIAL",
+      "stale": true,
+      "line": "STATUS: verify again"
+    }
+  },
+  {
+    "name": "a record in the same second as the verifier counts as before it",
+    "docs": {
+      "analysis": true,
+      "approved_at": null
+    },
+    "records": [
+      {
+        "kind": "verifier",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:57:58+00:00"
+      },
+      {
+        "kind": "db",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:57:58+00:00"
+      }
+    ],
+    "expect": {
+      "stage": "done",
+      "stale": false,
+      "line": "STATUS: done"
+    }
+  },
+  {
+    "name": "approved doc edited after the verifier",
+    "docs": {
+      "analysis": true,
+      "approved_at": "2026-12-15T03:00:00+00:00"
+    },
+    "records": [
+      {
+        "kind": "verifier",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:20:00+00:00"
+      }
+    ],
+    "expect": {
+      "stage": "verified",
+      "stale": true,
+      "line": "STATUS: verify again"
+    }
+  },
+  {
+    "name": "verifier FAIL",
+    "docs": {
+      "analysis": true,
+      "approved_at": "2026-12-15T01:00:00+00:00"
+    },
+    "records": [
+      {
+        "kind": "verifier",
+        "verdict": "FAIL",
+        "finished_at": "2026-12-15T02:20:00+00:00",
+        "items": [
+          {
+            "name": "R2",
+            "result": "not met"
+          }
+        ]
+      }
+    ],
+    "expect": {
+      "stage": "verified",
+      "verdict": "FAIL",
+      "line": "STATUS: verify failed"
+    }
+  },
+  {
+    "name": "verifier PASS but the newest checks FAIL is not done",
+    "docs": {
+      "analysis": true,
+      "approved_at": "2026-12-15T01:00:00+00:00"
+    },
+    "records": [
+      {
+        "kind": "checks",
+        "verdict": "FAIL",
+        "finished_at": "2026-12-15T02:20:00+00:00",
+        "items": [
+          {
+            "name": "npm test",
+            "result": "exit 1"
+          }
+        ]
+      },
+      {
+        "kind": "verifier",
+        "verdict": "PASS",
+        "finished_at": "2026-12-15T02:20:00+00:00"
+      }
+    ],
+    "expect": {
+      "stage": "verified",
+      "line": "STATUS: not done (checks FAIL)"
+    }
+  },
+  {
+    "name": "records but no analysis doc",
+    "docs": {
+      "analysis": false,
+      "approved_at": null
+    },
+    "records": [],
+    "expect": {
+      "stage": "other",
+      "line": "STATUS: other"
+    }
+  }
+]

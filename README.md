@@ -6,15 +6,15 @@ A desktop workspace for running Claude Code across your repositories, with each 
 - **Terminal (center)** — tabs of real shells per project; **▶ Claude** opens your login shell in the project and runs `claude`; sessions keep running while you switch projects
 - **devkit panel (right)** — Overview (what is happening and what needs a look), Rules, Skills, Analyses (records devkit:analyze left, with stage and verdicts), Run (worktrees, run-app services and live logs), Setup (what is missing and which devkit skill sets it up)
 
-The panel only reads: files, `git --no-optional-locks` and local ports. The one write to a repo is Archive on the Analyses tab, which moves `.devkit/work/<task>` to `.devkit/archive/<task>` after a second click (move it back by hand to restore). Action buttons (Setup, Run, and "own session" on Skills) each open a new Claude terminal tab running `claude '<command>'`, so the session you work in is left alone; play buttons type into your Claude session without pressing Enter. The app also saves its project list.
+The panel only reads: files, `git --no-optional-locks` and local ports. The one write to a repo is Archive on the Analyses tab, which moves `.devkit/work/<task>` to `.devkit/archive/<task>` after a second click (move it back by hand to restore). Each tab has at most one action button: Setup runs `/devkit:setup`, Run starts the app or, when it is up, stops it (`/devkit:run-app up|down`), Analyses archives finished analyses. Setup and Run open a new Claude terminal tab running `claude '<command>'`, so the session you work in is left alone. A skill's preview has one button that types its command into your Claude session without pressing Enter. The app also saves its project list.
 
 The Rules tree marks each doc by how Claude Code gets it: **always** (CLAUDE.md and its `@path` imports, loaded at session start), **on demand** (a plain markdown link; Claude opens it only when the task calls for it) and **unlinked** (nothing loaded points to it, so it is likely never read).
 
-The UI is English by default and Korean when the system language is Korean; the palette menu can pin either. Themes: Graphite and Ink (dark), Graphite Light and Paper (light), or Match system. The sidebar collapses to a rail of project initials (its header button, or drag it narrow) and hides with Shift+Cmd+B. When a pane gets too narrow for its labels, its buttons and tabs show icons only.
+The UI is English by default and Korean when the system language is Korean; the palette menu can pin either. Themes: Graphite and Ink (dark), Graphite Light and Paper (light), or Match system. The sidebar collapses to a rail of project initials (its header button, or drag it narrow) and hides with Cmd+B. When a pane gets too narrow for its labels, its buttons and tabs show icons only.
 
 When a terminal session exits (Claude quit, or `exit` in a shell) its tab closes and, if it was the last one, the empty view offers Claude and Shell again; a session that dies within 3 s stays open so its error can be read.
 
-An analysis's preview shows which devkit step left which record: analyze writes `analysis.md` and, at approval, `analysis.approved.md`; develop leaves no record; check, the verifier and hands-on checks (`--by user`) write run records, and the newest one sets the stage.
+An analysis's stage follows devkit's one rule (`skills/check/scripts/task_status.py`; kitdeck runs the same cases from `core/tests/task_status_cases.json`, a copy of devkit's file): analyzed → approved → checked → tried (a hands-on check by Claude or you; 👤 when you did it) → verified → **done**, when the newest verifier passed (or passed with items left, shown as "left N") and nothing was recorded after it. A task that stops early just shows how far it got. "Verify again" means something was recorded after the last verifier run. `run-app up` records (`up`, or older `runtime` records with `started_at`) say the app started and do not count as a check. The preview's step strip shows which skill left which record and lists the rows left to check.
 
 Built with [Tauri 2](https://tauri.app) (Rust + the OS web view) and xterm.js. macOS and Windows (PowerShell).
 
@@ -37,12 +37,13 @@ Add a project with **+ 프로젝트 추가 / Add project** or by dropping a fold
 | `⇧⌘T` | new shell |
 | `⌘W` | close the session |
 | `⇧⌘]` `⇧⌘[` | next / previous session |
-| `⌘B` | show or hide the devkit panel (the corner button widens it; drag its edge to resize) |
+| `⌘B` | show or hide the project sidebar |
+| `⌥⌘B` | show or hide the devkit panel (the corner button widens it; drag its edge to resize) |
 | `⌘+` `⌘-` `⌘0` | zoom the whole window in, out, back to 100% (the UI is compact at 100%; the level is remembered) |
 | `⌘R` | refresh the panel now (files every 2 s, Git every 15 s, other projects every 30 s) |
 | `1`-`4` `↑`/`↓` `/` | panel tabs, move, filter — when the panel has focus |
 
-Tabs: Overview (current branch and worktrees with changes, running services; setup gaps, recent analyses that need a look, unlinked rule docs; the latest runs — each row previews the item it points to, › opens it in its tab), Rules (the router tree), Skills (installed devkit skills grouped by workflow step, plus this project's `.claude/skills`; the play button types the command into the project's Claude session, opening one if needed, and leaves arguments and Enter to you), Analyses (each `.devkit/work/<task>`: only `/devkit:analyze` creates these, so this is the analysis record with its stage and run records), Run (worktrees and run-app services) and Setup (what devkit set up; reference only, the action bar above it runs the setup skills). Group headers and rule-tree nodes fold; folds are remembered.
+Tabs: Overview (current branch and worktrees with changes, running services; setup gaps, recent analyses that need a look, unlinked rule docs; the latest runs — each row previews the item it points to, › opens it in its tab), Rules (the router tree), Skills (installed devkit skills grouped by workflow step, plus this project's `.claude/skills`; the preview's button types the command into the project's Claude session, opening one if needed, and leaves arguments and Enter to you), Analyses (each `.devkit/work/<task>`: only `/devkit:analyze` creates these, so this is the analysis record with its stage and run records), Run (worktrees and run-app services) and Setup (what devkit set up; reference only, its one button runs `/devkit:setup`). Group headers and rule-tree nodes fold; folds are remembered.
 
 Splits: drag the edges between the sidebar, the terminal and the panel, and between the panel's list and preview; sizes are remembered and a double-click resets one. Drag the window by its top bar (the empty part of the tab strip and the panel header).
 
