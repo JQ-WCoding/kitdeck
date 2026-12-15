@@ -62,14 +62,19 @@
     var fit = new window.FitAddon.FitAddon();
     term.loadAddon(fit);
     term.open(el);
-    var s = { uid: ++seq, id: null, project: proj, cwd: cwd, cmd: cmd || null, title: (cmd ? cmd.split(' ')[0] : t('shell', '셸')) + ' · ' + (label || base(cwd)), term: term, fit: fit, el: el, alive: true };
+    var s = { uid: ++seq, id: null, project: proj, cwd: cwd, cmd: cmd || null, title: (cmd ? cmd.split(' ')[0] : t('shell', '셸')) + ' · ' + (label || base(cwd)), term: term, fit: fit, el: el, alive: true, born: Date.now() };
     sessions.push(s);
     show(s);
     try { fit.fit(); } catch (e) { /* first layout */ }
     var ch = new T.core.Channel();
     ch.onmessage = function (m) {
       if (m.data != null) { term.write(m.data); if (s.pending) typeWhenQuiet(s); }
-      if (m.exit) { s.alive = false; term.write('\r\n\x1b[2m[' + t('session ended', '세션 종료') + ']\x1b[0m\r\n'); render(); onChange(); }
+      if (m.exit) {
+        s.alive = false;
+        // A session that ran a while closes its tab (the empty view offers Claude / Shell again); one that died at once stays so its error can be read.
+        if (Date.now() - s.born > 3000) { close(s); onChange(); return; }
+        term.write('\r\n\x1b[2m[' + t('session ended', '세션 종료') + ']\x1b[0m\r\n'); render(); onChange();
+      }
     };
     invoke('pty_open', { cwd: cwd, cmd: s.cmd, cols: term.cols, rows: term.rows, onEvent: ch }).then(function (id) {
       s.id = id;

@@ -112,8 +112,8 @@ pub fn pty_open(
     let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
     let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
     if let Some(cmd) = cmd.filter(|c| !c.trim().is_empty()) {
-        // Typed into the shell, so the shell stays when the command ends.
-        let _ = writer.write_all(format!("{cmd}\r").as_bytes());
+        // Typed into the shell (so the profile's PATH applies); the shell exits with it, closing the tab.
+        let _ = writer.write_all(format!("{cmd}; exit\r").as_bytes());
     }
     let id = ptys.next.fetch_add(1, Ordering::Relaxed) + 1;
     std::thread::spawn(move || {

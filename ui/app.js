@@ -38,12 +38,14 @@
     nodevkit: t('devkit plugin not installed', 'devkit 플러그인이 설치되어 있지 않음'),
     tree: t('From the router — links Claude can follow', '라우터에서 시작 — Claude가 따라갈 수 있는 링크'), orphan: t('Not reachable from the router', '라우터에서 닿지 않는 문서'),
     router: t('Router', '라우터'), rules: 'docs/rules', guide: 'docs/guide', agent: t('Agents', '에이전트'), skill: t('Project skills', '프로젝트 스킬'),
-    wt: 'Worktree', svc: t('run-app services', 'run-app 서비스'), chk: t('Checklist', '체크리스트'), run: t('Records without a task', '작업 없는 실행 기록')
+    ov_now: t('Now', '지금 상태'), ov_look: t('Needs a look', '확인할 것'), ov_runs: t('Recent runs', '최근 실행 기록'),
+    wt: 'Worktree', svc: t('run-app services', 'run-app 서비스'), chk: t('Checklist', '체크리스트'), run: t('Runs without an analysis', '분석 없는 실행 기록')
   };
   var TABS = [
-    ['tasks', t('Tasks', '작업'), 'list-checks', t('devkit tasks in .devkit/work and how far each got', '.devkit/work 의 작업과 단계')],
+    ['overview', t('Overview', '개요'), 'activity', t('What is going on in this repo and what needs a look', '이 저장소의 지금 상태와 확인할 것')],
     ['rules', t('Rules', '규칙'), 'book-open', t('CLAUDE.md and the docs it links', 'CLAUDE.md 와 연결된 규칙 문서')],
     ['skills', t('Skills', '스킬'), 'wand-sparkles', t('devkit skills and this project\'s skills; run one in Claude', 'devkit 스킬과 프로젝트 스킬 — Claude에서 실행')],
+    ['tasks', t('Analyses', '분석 기록'), 'list-checks', t('Records devkit:analyze left in .devkit/work, and how far each got', 'devkit:analyze 가 .devkit/work 에 남긴 기록과 진행 단계')],
     ['run', t('Run', '실행'), 'server', t('Worktrees and run-app services', 'Worktree 와 run-app 서비스')],
     ['setup', t('Setup', '세팅'), 'settings', t('What devkit has set up here', '이 저장소의 devkit 세팅')]
   ];
@@ -67,7 +69,7 @@
   var FOLD = JSON.parse(localStorage.getItem('kd.fold') || '{}');
   function toggleFold(k) { if (FOLD[k]) delete FOLD[k]; else FOLD[k] = 1; localStorage.setItem('kd.fold', JSON.stringify(FOLD)); S.listHtml = ''; renderList(); }
   function shown(its) { return its.filter(function (i) { return !i.hidden && !FOLD['g|' + S.tab + '|' + i.group]; }); }
-  var S = { projects: [], snaps: {}, errors: {}, cur: null, tab: 'tasks', sel: {}, filter: '', stage: null, listHtml: '', prevKey: '', prevSig: '' };
+  var S = { projects: [], snaps: {}, errors: {}, cur: null, tab: 'overview', sel: {}, filter: '', stage: null, listHtml: '', prevKey: '', prevSig: '' };
   function el(id) { return document.getElementById(id); }
   function base(p) { var a = String(p).split(/[\\/]/); return a[a.length - 1] || p; }
   function age(secs) {
@@ -123,22 +125,24 @@
     });
   }
 
-  function items() {
+  function items(tabOverride) {
     var s = snap();
     if (!s) return [];
     var out = [];
-    var f = S.filter.toLowerCase();
+    var TAB = tabOverride || S.tab;
+    if (TAB === 'overview' && !tabOverride) return overview(s);
+    var f = tabOverride ? '' : S.filter.toLowerCase();
     function keep(text) { return !f || text.toLowerCase().indexOf(f) >= 0; }
-    if (S.tab === 'tasks') {
+    if (TAB === 'tasks') {
       s.tasks.forEach(function (x) {
-        if (S.stage && x.stage !== S.stage) return;
+        if (!tabOverride && S.stage && x.stage !== S.stage) return;
         if (!keep(x.id + ' ' + x.title)) return;
         out.push({ key: 't:' + x.id, kind: 'task', d: x, html:
           stagePill(x.stage) + '<div style="min-width:0"><div class="t1">' + esc(x.id) + '</div><div class="t2">' + esc(x.title || '—') + '</div></div>' +
           '<div class="side">' + verdict(x.verdict) + (x.open_questions ? '<span class="q">?' + x.open_questions + '</span>' : '') +
           (x.edited_after_approval ? '<span class="ed" title="' + t('edited after approval', '승인 후 수정됨') + '">✎</span>' : '') + '<span>' + age(x.updated) + '</span></div>' });
       });
-    } else if (S.tab === 'rules') {
+    } else if (TAB === 'rules') {
       ruleTree(s).forEach(function (r) {
         var d = r.d;
         if (d.group === 'skill' && r.group === 'skill') return;
@@ -153,7 +157,7 @@
           '<div class="docpath">' + esc(relPath(d.path)) + (d.summary ? ' · ' + esc(d.summary) : '') + '</div></div>' +
           '<div class="side links" title="' + t('links to', '연결한 문서') + '">' + (d.links.length ? d.links.length + ' →' : '') + '</div>' });
       });
-    } else if (S.tab === 'skills') {
+    } else if (TAB === 'skills') {
       var list = PLUGIN ? PLUGIN.skills.filter(function (k) { return HIDDEN_SKILLS.indexOf(k.name) < 0; }) : [];
       var placed = {};
       function skillRow(k, group, cmd, proj) {
@@ -170,7 +174,7 @@
       s.rules.filter(function (d) { return d.group === 'skill'; }).forEach(function (d) {
         skillRow({ name: d.name, description: d.summary, hint: '', path: d.path }, 'proj_skill', '/' + d.name, true);
       });
-    } else if (S.tab === 'run') {
+    } else if (TAB === 'run') {
       s.worktrees.forEach(function (w) {
         if (!keep(w.path + ' ' + (w.branch || ''))) return;
         var ch = w.changes == null ? '<span style="color:var(--red)">' + t('missing', '폴더 없음') + '</span>' :
@@ -195,6 +199,58 @@
         out.push({ key: 'r:' + r.path, kind: 'run', d: r, group: 'run', html: '<span class="dot" style="background:var(--dim)"></span><div class="t1">' + esc(r.kind) + '</div><div class="side">' + verdict(r.verdict) + when(r.finished_at) + '</div>' });
       });
     }
+    return out;
+  }
+
+  // Overview: a short list pulled from the other tabs; selecting a row previews the item it points to.
+  function overview(s) {
+    var out = [], pools = {};
+    function find(tab, key) { pools[tab] = pools[tab] || items(tab); return pools[tab].filter(function (i) { return i.key === key; })[0]; }
+    function row(group, tab, key, dot, t1, t2, side) {
+      var target = find(tab, key);
+      if (!target) return;
+      out.push({ key: 'o:' + group + ':' + key, kind: 'ov', group: group, target: target, tab: tab, html:
+        '<span class="dot" style="background:' + dot + '"></span><div style="min-width:0"><div class="t1">' + t1 + '</div>' + (t2 ? '<div class="t2">' + t2 + '</div>' : '') + '</div>' +
+        '<div class="side">' + (side || '') + '<button class="jump" data-jump="' + tab + '|' + esc(key) + '" title="' + esc(t('Open in its tab', '해당 탭에서 열기')) + '">' + ic('chevron-right', 's') + '</button></div>' });
+    }
+    s.worktrees.forEach(function (w) {
+      if (!w.current && !w.changes) return;
+      row('ov_now', 'run', 'w:' + w.path, w.current ? 'var(--violet)' : 'var(--line)', esc(w.branch || base(w.path)) + (w.current ? '' : ' <span class="kind">worktree</span>'),
+        esc(base(w.path)), w.changes == null ? '' : w.changes ? '<span class="q">±' + w.changes + '</span>' : '<span style="color:var(--green)">' + t('clean', '변경 없음') + '</span>');
+    });
+    s.services.forEach(function (v) {
+      if (!v.up) return;
+      row('ov_now', 'run', 's:' + v.instance + '/' + v.name, 'var(--green)', esc(v.instance + '/' + v.name), t('running', '실행 중'), v.port ? ':' + v.port : '');
+    });
+    s.setup.forEach(function (c) {
+      if (c.ok) return;
+      row('ov_look', 'setup', 'c:' + c.id, 'var(--yellow)', esc((CHECK[c.id] || [c.id])[0]), t('not set up yet', '아직 세팅 안 됨'));
+    });
+    // only recent analyses (7 days), newest first, at most 5; the Analyses tab has the rest
+    var weekAgo = Date.now() / 1000 - 7 * 86400, picked = 0;
+    s.tasks.slice().sort(function (a, b) { return b.updated - a.updated; }).forEach(function (x) {
+      if (x.updated < weekAgo || picked >= 5) return;
+      var why = x.open_questions ? t('open questions ', '확인 필요 ') + x.open_questions :
+        x.edited_after_approval ? t('edited after approval', '승인 후 수정됨') :
+        x.verdict === 'FAIL' ? t('last run failed', '마지막 실행 실패') :
+        x.stage === 'approved' ? t('approved, not checked yet', '승인됐지만 아직 점검 전') : '';
+      if (!why) return;
+      picked++;
+      row('ov_look', 'tasks', 't:' + x.id, x.verdict === 'FAIL' ? 'var(--red)' : 'var(--yellow)', esc(x.title || x.id), why, stagePill(x.stage));
+    });
+    ruleTree(s).forEach(function (r) {
+      if (r.mode !== 'none') return;
+      row('ov_look', 'rules', 'd:' + r.d.path, 'var(--yellow)', esc(r.d.title || r.d.name), t('rule doc nothing links to', '아무 데서도 연결 안 된 규칙 문서'));
+    });
+    var runs = [];
+    s.tasks.forEach(function (x) { x.runs.forEach(function (r) { runs.push([r, 'tasks', 't:' + x.id, x.title || x.id]); }); });
+    s.loose_runs.forEach(function (r) { runs.push([r, 'setup', 'r:' + r.path, t('no analysis', '분석 없음')]); });
+    runs.sort(function (a, b) { return (b[0].finished_at || '').localeCompare(a[0].finished_at || ''); });
+    runs.slice(0, 6).forEach(function (x) {
+      var r = x[0];
+      row('ov_runs', x[1], x[2], r.verdict === 'PASS' ? 'var(--green)' : r.verdict === 'FAIL' ? 'var(--red)' : 'var(--yellow)',
+        esc(r.kind) + (r.by === 'user' ? ' 👤' : ''), esc(x[3]), verdict(r.verdict) + '<span>' + age(Date.parse(r.finished_at) / 1000) + '</span>');
+    });
     return out;
   }
 
@@ -255,7 +311,7 @@
       var s = S.snaps[p.path], err = S.errors[p.path];
       var meta = err ? '<span class="err">' + esc(err) + '</span>' : !s ? '…' :
         esc(s.repo.branch || '') + ' · ' + t('setup', '세팅') + ' ' + s.setup.filter(function (c) { return c.ok; }).length + '/' + s.setup.length +
-        ' · ' + t('tasks', '작업') + ' ' + s.tasks.length + (s.services.length ? ' · ▲' + s.services.filter(function (v) { return v.up; }).length : '');
+        ' · ' + t('analyses', '분석') + ' ' + s.tasks.length + (s.services.length ? ' · ▲' + s.services.filter(function (v) { return v.up; }).length : '');
       var bar = '';
       if (s && s.tasks.length) {
         bar = '<div class="bar">' + STAGES.map(function (st) {
@@ -285,7 +341,7 @@
       var up = s.services.filter(function (v) { return v.up; }).length;
       chips = '<div class="chips">' + (s.repo.branch ? '<span class="chip">' + ic('git-branch', 's') + '<b>' + esc(s.repo.branch) + '</b></span>' : '') +
         '<span class="chip">' + t('setup', '세팅') + ' <b>' + s.setup.filter(function (c) { return c.ok; }).length + '/' + s.setup.length + '</b></span>' +
-        '<span class="chip">' + t('tasks', '작업') + ' <b>' + s.tasks.length + '</b></span>' +
+        '<span class="chip">' + t('analyses', '분석') + ' <b>' + s.tasks.length + '</b></span>' +
         '<span class="chip">worktree <b>' + s.worktrees.length + '</b></span>' +
         (s.services.length ? '<span class="chip">' + t('up', '실행 중') + ' <b>' + up + '/' + s.services.length + '</b></span>' : '') +
         (s.repo.devkit ? '' : '<span class="chip">' + t('no .devkit', '.devkit 없음') + '</span>') + '</div>';
@@ -296,7 +352,7 @@
 
   function renderTabs() {
     var s = snap();
-    var n = s ? { tasks: s.tasks.length, rules: s.rules.filter(function (d) { return d.group !== 'skill'; }).length,
+    var n = s ? { overview: overview(s).filter(function (i) { return i.group === 'ov_look'; }).length || '', tasks: s.tasks.length, rules: s.rules.filter(function (d) { return d.group !== 'skill'; }).length,
       skills: (PLUGIN ? PLUGIN.skills.length - HIDDEN_SKILLS.length : 0) + s.rules.filter(function (d) { return d.group === 'skill'; }).length,
       run: s.worktrees.length + s.services.length, setup: s.setup.filter(function (c) { return c.ok; }).length + '/' + s.setup.length } : {};
     el('tabs').innerHTML = TABS.map(function (x, i) {
@@ -350,7 +406,6 @@
       html += actBtn('/devkit:run-app up', t('Start app', '앱 띄우기'), 'play') + actBtn('/devkit:run-app status', t('Status', '상태'), 'server') + actBtn('/devkit:run-app down', t('Stop app', '앱 멈추기'), 'x');
     } else if (s && S.tab === 'tasks') {
       var old = oldDone(s);
-      html += actBtn('/devkit:analyze', t('New task', '새 작업 분석'), 'sparkles');
       if (old.length) html += '<button class="act warn" data-archive-old="1" title="' + esc(t('Moves to .devkit/archive', '.devkit/archive 로 옮깁니다')) + '">' + ic('folder-plus', 's') +
         (S.armOld ? t('Click again to archive ', '한 번 더 누르면 보관: ') + old.length : t('Archive finished (14d+) ', '끝난 작업 정리 (14일+) ') + old.length) + '</button>';
     }
@@ -411,7 +466,8 @@
     if (S.filter) return t('Nothing matches the filter.', '찾는 항목이 없습니다.');
     var s = snap();
     if (!s) return '…';
-    if (S.tab === 'tasks') return t('No tasks in .devkit/work. /devkit:analyze starts one.', '.devkit/work 에 작업이 없습니다. /devkit:analyze 로 시작합니다.');
+    if (S.tab === 'tasks') return t('No analyses yet. Each /devkit:analyze run leaves one here.', '분석 기록이 없습니다. /devkit:analyze 를 실행할 때마다 여기 쌓입니다.');
+    if (S.tab === 'overview') return t('Nothing to report: clean tree, nothing running, nothing pending.', '보고할 것이 없습니다. 변경·실행 중인 것·확인할 것 모두 없음.');
     if (S.tab === 'rules') return t('No CLAUDE.md or docs/rules. /devkit:setup lays them down.', 'CLAUDE.md 나 docs/rules 가 없습니다. /devkit:setup 으로 만듭니다.');
     return t('Nothing here.', '항목이 없습니다.');
   }
@@ -440,6 +496,7 @@
 
   function renderPreview() {
     var it = current(), p = el('preview');
+    if (it && it.kind === 'ov') it = it.target;
     if (!it) { p.innerHTML = ''; S.prevKey = ''; return; }
     var d = it.d, sig;
     if (it.kind === 'task') sig = d.updated + '|' + JSON.stringify(d.runs) + '|' + d.stage;
@@ -572,6 +629,14 @@
     render();
   });
   el('list').addEventListener('click', function (e) {
+    var jb = e.target.closest('[data-jump]');
+    if (jb) {
+      var j = jb.getAttribute('data-jump'), cut = j.indexOf('|');
+      S.sel[S.cur + '|' + j.slice(0, cut)] = j.slice(cut + 1);
+      if (j.slice(0, cut) === 'tasks') S.stage = null;
+      setTab(j.slice(0, cut));
+      return;
+    }
     var fd = e.target.closest('[data-fold]');
     if (fd) { e.stopPropagation(); toggleFold(fd.getAttribute('data-fold')); return; }
     var r = e.target.closest('.row');

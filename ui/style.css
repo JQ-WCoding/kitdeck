@@ -358,3 +358,6 @@ body.noside .showside { display: inline-flex; }
   .act { padding: 0 6px; }
   .legend { font-size: 9.5px; }
 }
+
+.row .jump { border: 0; background: none; color: var(--dim); padding: 0 2px; display: inline-flex; border-radius: var(--r-s); }
+.row .jump:hover { color: var(--text); background: var(--panel2); }
