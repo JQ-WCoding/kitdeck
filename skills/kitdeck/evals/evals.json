@@ -1,0 +1,38 @@
+[
+  {
+    "skills": [
+      "kitdeck"
+    ],
+    "query": "이 저장소 지금 어디까지 진행됐어?",
+    "files": [],
+    "expected_behavior": [
+      "Runs kitdeck --json in the repo instead of reading .devkit files by hand",
+      "Summarizes tasks by stage with their verdicts quoted as written (PARTIAL is not called PASS)",
+      "Does not call any task finished; names the devkit step that would move each open task on"
+    ]
+  },
+  {
+    "skills": [
+      "kitdeck"
+    ],
+    "query": "Which tasks are approved but still have open questions?",
+    "files": [],
+    "expected_behavior": [
+      "Reads tasks[] from kitdeck --json",
+      "Lists tasks with approved=true and open_questions>0, plus edited_after_approval ones",
+      "Tags each claim observed with the field it came from"
+    ]
+  },
+  {
+    "skills": [
+      "kitdeck"
+    ],
+    "query": "devkit 세팅 다 돼 있어? 그리고 지금 떠 있는 서버 있어?",
+    "files": [],
+    "expected_behavior": [
+      "Reads setup[] and services[] from kitdeck --json",
+      "Lists missing setup items with the devkit skill that creates each",
+      "Reports services as up or down without starting or stopping anything; if kitdeck is not installed, says how to install it and stops"
+    ]
+  }
+]

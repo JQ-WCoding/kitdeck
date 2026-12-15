@@ -1,0 +1,1033 @@
+//! Reads a repo's devkit state from disk. Never writes: only reads files, runs read-only git
+//! commands and probes local ports and pids.
+
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, UNIX_EPOCH};
+
+pub const SCHEMA: &str = "kitdeck/1";
+/// Run record schema written by devkit's record_run.py.
+pub const RUN_SCHEMA: &str = "devkit.run/1";
+const KIND_ORDER: [&str; 5] = ["checks", "verifier", "runtime", "db", "baseline"];
+const PREVIEW_CAP: u64 = 256 * 1024;
+
+#[derive(Serialize, Clone)]
+pub struct Snapshot {
+    pub schema: &'static str,
+    pub repo: Repo,
+    pub setup: Vec<Check>,
+    pub rules: Vec<Doc>,
+    pub tasks: Vec<Task>,
+    /// Latest record per kind in .devkit/runs (records written without a task).
+    pub loose_runs: Vec<Run>,
+    pub worktrees: Vec<Worktree>,
+    pub services: Vec<Service>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Repo {
+    /// Main checkout: where .devkit lives.
+    pub root: String,
+    /// Checkout the program was started in (a worktree or the main checkout).
+    pub checkout: String,
+    pub branch: Option<String>,
+    pub git: bool,
+    pub devkit: bool,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Check {
+    pub id: &'static str,
+    pub ok: bool,
+    pub detail: String,
+    pub path: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Doc {
+    pub group: &'static str,
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Other,
+    Analyzing,
+    Approved,
+    Checked,
+    Verified,
+    HumanVerified,
+}
+
+impl Stage {
+    pub const ALL: [Stage; 6] = [
+        Stage::Analyzing,
+        Stage::Approved,
+        Stage::Checked,
+        Stage::Verified,
+        Stage::HumanVerified,
+        Stage::Other,
+    ];
+}
+
+#[derive(Serialize, Clone)]
+pub struct Run {
+    pub kind: String,
+    pub verdict: String,
+    pub summary: String,
+    pub branch: Option<String>,
+    pub commit: Option<String>,
+    pub finished_at: Option<String>,
+    pub by: Option<String>,
+    pub path: String,
+    /// false when the file is not a devkit.run/1 record (shown, never trusted for the stage).
+    pub known: bool,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Task {
+    pub id: String,
+    pub title: String,
+    pub stage: Stage,
+    /// Verdict of the record that set the stage.
+    pub verdict: Option<String>,
+    pub approved: bool,
+    pub edited_after_approval: bool,
+    pub open_questions: usize,
+    pub runs: Vec<Run>,
+    pub doc: Option<String>,
+    /// Newest change in the task folder, seconds since the Unix epoch.
+    pub updated: u64,
+    pub path: String,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Worktree {
+    pub path: String,
+    pub branch: Option<String>,
+    pub head: String,
+    /// Changed paths from git status; None when the folder is missing.
+    pub changes: Option<usize>,
+    pub current: bool,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Service {
+    pub instance: String,
+    pub name: String,
+    pub mode: Option<String>,
+    pub port: Option<u16>,
+    pub pid: Option<i64>,
+    pub up: bool,
+    pub commit: Option<String>,
+    pub started_at: Option<String>,
+    pub open: Option<String>,
+    pub log: Option<String>,
+}
+
+#[derive(Clone, Default)]
+struct GitInfo {
+    branch: Option<String>,
+    worktrees: Vec<Worktree>,
+    excluded: Option<bool>,
+}
+
+pub struct Scanner {
+    root: PathBuf,
+    checkout: PathBuf,
+    git: bool,
+    tasks: HashMap<PathBuf, (u128, Task)>,
+    git_info: GitInfo,
+}
+
+impl Scanner {
+    pub fn new(start: &Path) -> Self {
+        let top = git(start, &["rev-parse", "--show-toplevel"]).map(PathBuf::from);
+        match top {
+            Some(top) => {
+                let common = git(
+                    start,
+                    &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                )
+                .map(PathBuf::from);
+                let root = common
+                    .filter(|c| c.file_name().is_some_and(|n| n == ".git"))
+                    .and_then(|c| c.parent().map(Path::to_path_buf))
+                    .unwrap_or_else(|| top.clone());
+                Scanner {
+                    root,
+                    checkout: top,
+                    git: true,
+                    tasks: HashMap::new(),
+                    git_info: GitInfo::default(),
+                }
+            }
+            None => Scanner {
+                root: start.to_path_buf(),
+                checkout: start.to_path_buf(),
+                git: false,
+                tasks: HashMap::new(),
+                git_info: GitInfo::default(),
+            },
+        }
+    }
+
+    /// One snapshot. Task folders are re-read only when their files changed; git is asked
+    /// again only when with_git is set (it is the slow part on big repos).
+    pub fn scan(&mut self, with_git: bool) -> Snapshot {
+        if with_git && self.git {
+            self.git_info = self.read_git();
+        }
+        let devkit = self.root.join(".devkit");
+        Snapshot {
+            schema: SCHEMA,
+            repo: Repo {
+                root: show(&self.root),
+                checkout: show(&self.checkout),
+                branch: self.git_info.branch.clone(),
+                git: self.git,
+                devkit: devkit.is_dir(),
+            },
+            setup: self.setup(),
+            rules: self.rules(),
+            tasks: self.tasks(&devkit.join("work")),
+            loose_runs: latest_runs(&devkit.join("runs")),
+            worktrees: self.git_info.worktrees.clone(),
+            services: services(&devkit.join("runtime")),
+        }
+    }
+
+    fn read_git(&self) -> GitInfo {
+        let branch = git(&self.checkout, &["rev-parse", "--abbrev-ref", "HEAD"]);
+        let excluded = Some(
+            Command::new("git")
+                .arg("--no-optional-locks")
+                .arg("-C")
+                .arg(&self.root)
+                .args(["check-ignore", "-q", ".devkit/x"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success()),
+        );
+        let mut worktrees = Vec::new();
+        if let Some(out) = git(&self.root, &["worktree", "list", "--porcelain"]) {
+            for block in out.split("\n\n") {
+                let mut wt = Worktree {
+                    path: String::new(),
+                    branch: None,
+                    head: String::new(),
+                    changes: None,
+                    current: false,
+                };
+                for line in block.lines() {
+                    if let Some(p) = line.strip_prefix("worktree ") {
+                        wt.path = p.to_string();
+                    } else if let Some(h) = line.strip_prefix("HEAD ") {
+                        wt.head = h.chars().take(8).collect();
+                    } else if let Some(b) = line.strip_prefix("branch ") {
+                        wt.branch = Some(b.trim_start_matches("refs/heads/").to_string());
+                    } else if line == "detached" {
+                        wt.branch = Some("(detached)".into());
+                    }
+                }
+                if wt.path.is_empty() {
+                    continue;
+                }
+                let p = PathBuf::from(&wt.path);
+                wt.current = same_path(&p, &self.checkout);
+                if p.is_dir() {
+                    wt.changes = git(&p, &["status", "--porcelain"]).map(|s| s.lines().count());
+                }
+                worktrees.push(wt);
+            }
+        }
+        GitInfo {
+            branch,
+            worktrees,
+            excluded,
+        }
+    }
+
+    fn setup(&self) -> Vec<Check> {
+        let c = &self.checkout;
+        let d = self.root.join(".devkit");
+        let mut out = Vec::new();
+        let router = ["CLAUDE.md", "AGENTS.md"]
+            .iter()
+            .map(|n| c.join(n))
+            .find(|p| p.is_file());
+        out.push(Check {
+            id: "router",
+            ok: router.is_some(),
+            detail: router
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path: router.as_deref().map(show),
+        });
+        let rules = md_files(&c.join("docs/rules")).len();
+        out.push(Check {
+            id: "rules",
+            ok: rules > 0,
+            detail: format!("{rules}"),
+            path: Some(show(&c.join("docs/rules"))),
+        });
+        for (id, rel) in [
+            ("checks", "checks.md"),
+            ("runtime", "runtime.json"),
+            ("guard", "guard.json"),
+            ("peer_review", "peer-review/config.json"),
+            ("screen_profile", "develop-screen/profile.md"),
+        ] {
+            let p = d.join(rel);
+            out.push(Check {
+                id,
+                ok: p.is_file(),
+                detail: String::new(),
+                path: Some(show(&p)),
+            });
+        }
+        let skills = subdirs(&c.join(".claude/skills"))
+            .into_iter()
+            .filter(|s| s.join("SKILL.md").is_file())
+            .count();
+        let agents = md_files(&c.join(".claude/agents")).len();
+        out.push(Check {
+            id: "project_skills",
+            ok: skills + agents > 0,
+            detail: format!("{skills} / {agents}"),
+            path: Some(show(&c.join(".claude"))),
+        });
+        if let Some(ex) = self.git_info.excluded {
+            out.push(Check {
+                id: "devkit_excluded",
+                ok: ex,
+                detail: String::new(),
+                path: None,
+            });
+        }
+        out
+    }
+
+    fn rules(&self) -> Vec<Doc> {
+        let c = &self.checkout;
+        let mut out = Vec::new();
+        for n in ["CLAUDE.md", "AGENTS.md", "CLAUDE.local.md"] {
+            let p = c.join(n);
+            if p.is_file() {
+                out.push(Doc {
+                    group: "router",
+                    name: n.into(),
+                    path: show(&p),
+                });
+            }
+        }
+        for (group, dir) in [
+            ("rules", "docs/rules"),
+            ("guide", "docs/guide"),
+            ("agent", ".claude/agents"),
+        ] {
+            for p in md_files(&c.join(dir)) {
+                out.push(Doc {
+                    group,
+                    name: file_name(&p),
+                    path: show(&p),
+                });
+            }
+        }
+        for s in subdirs(&c.join(".claude/skills")) {
+            let p = s.join("SKILL.md");
+            if p.is_file() {
+                out.push(Doc {
+                    group: "skill",
+                    name: file_name(&s),
+                    path: show(&p),
+                });
+            }
+        }
+        out
+    }
+
+    fn tasks(&mut self, work: &Path) -> Vec<Task> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for dir in subdirs(work) {
+            let sig = signature(&dir);
+            seen.insert(dir.clone());
+            let task = match self.tasks.get(&dir) {
+                Some((s, t)) if *s == sig => t.clone(),
+                _ => {
+                    let t = read_task(&dir, sig);
+                    self.tasks.insert(dir.clone(), (sig, t.clone()));
+                    t
+                }
+            };
+            out.push(task);
+        }
+        self.tasks.retain(|k, _| seen.contains(k));
+        out.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id)));
+        out
+    }
+}
+
+fn read_task(dir: &Path, sig: u128) -> Task {
+    let id = file_name(dir);
+    let analysis = dir.join("analysis.md");
+    let approved_p = dir.join("analysis.approved.md");
+    let doc = [analysis.clone(), dir.join("plan.md"), approved_p.clone()]
+        .into_iter()
+        .find(|p| p.is_file())
+        .or_else(|| md_files(dir).into_iter().next());
+    let text = doc.as_deref().map(read_text).unwrap_or_default();
+    let title = text
+        .lines()
+        .find_map(|l| l.strip_prefix("# "))
+        .map(|t| t.trim().trim_start_matches(id.as_str()).trim().to_string())
+        .unwrap_or_default();
+    let approved = approved_p.is_file();
+    let edited_after_approval =
+        approved && analysis.is_file() && read_text(&analysis) != read_text(&approved_p);
+    let runs = latest_runs(&dir.join("runs"));
+    let find = |k: &str| runs.iter().find(|r| r.known && r.kind == k);
+    let by_user = runs.iter().find(|r| {
+        r.known && (r.kind == "runtime" || r.kind == "db") && r.by.as_deref() == Some("user")
+    });
+    let (stage, verdict) = if let Some(r) = by_user {
+        (Stage::HumanVerified, Some(r.verdict.clone()))
+    } else if let Some(r) = find("verifier") {
+        (Stage::Verified, Some(r.verdict.clone()))
+    } else if let Some(r) = find("checks") {
+        (Stage::Checked, Some(r.verdict.clone()))
+    } else if approved {
+        (Stage::Approved, None)
+    } else if analysis.is_file() || dir.join("plan.md").is_file() {
+        (Stage::Analyzing, None)
+    } else {
+        (Stage::Other, None)
+    };
+    Task {
+        id,
+        title,
+        stage,
+        verdict,
+        approved,
+        edited_after_approval,
+        open_questions: open_questions(&text),
+        runs,
+        doc: doc.as_deref().map(show),
+        updated: (sig / 1_000_000_000) as u64,
+        path: show(dir),
+    }
+}
+
+/// Unchecked boxes under the "Needs confirmation" (or 확인 필요) heading of an analysis doc.
+pub fn open_questions(text: &str) -> usize {
+    let mut inside = false;
+    let mut n = 0;
+    for line in text.lines() {
+        if let Some(h) = line.strip_prefix("## ") {
+            let h = h.to_lowercase();
+            inside = h.contains("needs confirmation") || h.contains("확인 필요");
+        } else if inside && line.trim_start().starts_with("- [ ]") {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Newest record per kind. Names are <UTC stamp>-<kind>[-n].json, so a reverse name sort is newest first.
+pub fn latest_runs(dir: &Path) -> Vec<Run> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
+    names.sort_unstable_by_key(|n| std::cmp::Reverse(order_key(n)));
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for n in names {
+        let kind = kind_from_name(&n);
+        if seen.contains(&kind) {
+            continue;
+        }
+        seen.insert(kind.clone());
+        out.push(read_run(&dir.join(&n), kind));
+    }
+    out.sort_by_key(|r| {
+        KIND_ORDER
+            .iter()
+            .position(|k| *k == r.kind)
+            .unwrap_or(KIND_ORDER.len())
+    });
+    out
+}
+
+/// (stamp, n): a same-second record gets a -n suffix (n >= 2) and is newer than the bare name.
+fn order_key(name: &str) -> (String, u32) {
+    let stem = name.trim_end_matches(".json");
+    let stamp = stem.split_once('-').map_or(stem, |(s, _)| s).to_string();
+    let n = stem
+        .rsplit_once('-')
+        .and_then(|(_, n)| n.parse().ok())
+        .unwrap_or(1);
+    (stamp, n)
+}
+
+fn kind_from_name(name: &str) -> String {
+    let stem = name.trim_end_matches(".json");
+    let rest = stem.split_once('-').map_or(stem, |(_, r)| r);
+    match rest.rsplit_once('-') {
+        Some((k, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => k.to_string(),
+        _ => rest.to_string(),
+    }
+}
+
+fn read_run(path: &Path, kind: String) -> Run {
+    let v: Value = fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(Value::Null);
+    let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    let known = s("schema").as_deref() == Some(RUN_SCHEMA);
+    Run {
+        kind: if known {
+            s("kind").unwrap_or(kind)
+        } else {
+            kind
+        },
+        verdict: s("verdict").unwrap_or_else(|| "?".into()),
+        summary: s("summary").unwrap_or_default(),
+        branch: s("branch"),
+        commit: s("commit"),
+        finished_at: s("finished_at"),
+        by: s("by"),
+        path: show(path),
+        known,
+    }
+}
+
+fn services(runtime: &Path) -> Vec<Service> {
+    let mut out = Vec::new();
+    for inst in subdirs(runtime) {
+        let Some(v) = fs::read(inst.join("state.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        else {
+            continue;
+        };
+        let Some(map) = v.get("services").and_then(Value::as_object) else {
+            continue;
+        };
+        for (name, e) in map {
+            let s = |k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
+            let pid = e.get("pid").and_then(Value::as_i64);
+            let port = e
+                .get("port")
+                .and_then(Value::as_u64)
+                .and_then(|p| u16::try_from(p).ok());
+            let up = pid.is_some_and(pid_alive) && port.is_none_or(port_open);
+            out.push(Service {
+                instance: file_name(&inst),
+                name: name.clone(),
+                mode: s("mode"),
+                port,
+                pid,
+                up,
+                commit: s("commit"),
+                started_at: s("started_at"),
+                open: s("open"),
+                log: s("log"),
+            });
+        }
+    }
+    out
+}
+
+fn port_open(port: u16) -> bool {
+    // Dev servers often listen on only one of IPv4 and IPv6 localhost (node binds ::1).
+    [
+        SocketAddr::from(([127, 0, 0, 1], port)),
+        SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port)),
+    ]
+    .iter()
+    .any(|a| TcpStream::connect_timeout(a, Duration::from_millis(150)).is_ok())
+}
+
+#[cfg(unix)]
+fn pid_alive(pid: i64) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
+    }
+    // Signal 0 only checks that the process exists; EPERM means it exists under another user.
+    let rc = unsafe { libc::kill(pid, 0) };
+    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[cfg(windows)]
+fn pid_alive(pid: i64) -> bool {
+    Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .split_whitespace()
+                .any(|w| w == pid.to_string())
+        })
+}
+
+/// Read-only git: --no-optional-locks keeps `status` from rewriting the index under a lock that
+/// an agent's git command in the next pane could trip over.
+pub fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .arg("--no-optional-locks")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+}
+
+/// Text of a file for preview, capped so a huge file cannot stall the UI.
+pub fn read_text(path: &Path) -> String {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    if let Ok(f) = fs::File::open(path) {
+        let _ = f.take(PREVIEW_CAP).read_to_end(&mut buf);
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+/// Last lines of a log file, reading only its tail.
+pub fn tail(path: &Path, lines: usize) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = fs::File::open(path) else {
+        return String::new();
+    };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let _ = f.seek(SeekFrom::Start(len.saturating_sub(64 * 1024)));
+    let mut buf = Vec::new();
+    let _ = f.read_to_end(&mut buf);
+    let text = String::from_utf8_lossy(&buf);
+    let all: Vec<&str> = text.lines().collect();
+    all[all.len().saturating_sub(lines)..].join("\n")
+}
+
+fn signature(dir: &Path) -> u128 {
+    ["", "runs", "analysis.md", "analysis.approved.md", "plan.md"]
+        .iter()
+        .map(|r| {
+            mtime(&if r.is_empty() {
+                dir.to_path_buf()
+            } else {
+                dir.join(r)
+            })
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+fn mtime(p: &Path) -> u128 {
+    fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos())
+}
+
+fn subdirs(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && !file_name(p).starts_with('.'))
+        .collect();
+    v.sort();
+    v
+}
+
+fn md_files(dir: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "md"))
+        .collect();
+    v.sort();
+    v
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn show(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::SystemTime;
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let n = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let p = std::env::temp_dir().join(format!("kitdeck-{name}-{}-{n}", std::process::id()));
+            fs::create_dir_all(&p).unwrap();
+            Fixture(p)
+        }
+        fn put(&self, rel: &str, body: &str) {
+            let p = self.0.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, body).unwrap();
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn record(kind: &str, verdict: &str, by: Option<&str>) -> String {
+        let mut v = serde_json::json!({"schema": RUN_SCHEMA, "kind": kind, "verdict": verdict, "summary": format!("{kind} {verdict}"), "branch": "main", "commit": "abc1234"});
+        if let Some(b) = by {
+            v["by"] = b.into();
+        }
+        v.to_string()
+    }
+
+    fn devkit_fixture() -> Fixture {
+        let f = Fixture::new("devkit");
+        f.put("CLAUDE.md", "# router\n");
+        f.put("docs/rules/git.md", "# git\n");
+        f.put(".claude/skills/flow/SKILL.md", "---\nname: flow\n---\n");
+        f.put(".devkit/checks.md", "npm test\n");
+        let a = "# t1 Login\n\n## Needs confirmation\n- [ ] one\n- [x] done\n- [ ] two\n\n## Decision log\n- [ ] not counted\n";
+        f.put(".devkit/work/t1/analysis.md", a);
+        f.put(".devkit/work/t1/analysis.approved.md", "# t1 Login\n");
+        f.put(
+            ".devkit/work/t1/runs/20261201T000000Z-checks.json",
+            &record("checks", "FAIL", None),
+        );
+        f.put(
+            ".devkit/work/t1/runs/20261202T000000Z-checks.json",
+            &record("checks", "PASS", None),
+        );
+        f.put(
+            ".devkit/work/t1/runs/20261202T000000Z-checks-2.json",
+            &record("checks", "PARTIAL", None),
+        );
+        f.put(
+            ".devkit/work/t1/runs/20261203T000000Z-verifier.json",
+            &record("verifier", "PARTIAL", None),
+        );
+        f.put(
+            ".devkit/work/t1/runs/20261204T000000Z-mystery.json",
+            "{not json",
+        );
+        f.put(".devkit/work/t2/analysis.md", "# t2 Draft\n");
+        f.put(".devkit/work/t3/files.txt", "survey\n");
+        f.put(".devkit/work/t3/notes.md", "# scratch notes\n");
+        f.put(".devkit/work/t4/analysis.md", "# t4 Same\n");
+        f.put(".devkit/work/t4/analysis.approved.md", "# t4 Same\n");
+        f.put(".devkit/work/t5/plan.md", "# t5 Plan\n");
+        f.put(
+            ".devkit/work/t5/runs/20261205T000000Z-runtime.json",
+            &record("runtime", "PASS", Some("user")),
+        );
+        f.put(
+            ".devkit/runs/20261120T041302Z-checks.json",
+            &record("checks", "PASS", None),
+        );
+        f.put(
+            ".devkit/runtime/main/state.json",
+            r#"{"services":{"api":{"mode":"serve","pid":999999999,"port":1,"commit":"abc"}}}"#,
+        );
+        f
+    }
+
+    fn task<'a>(s: &'a Snapshot, id: &str) -> &'a Task {
+        s.tasks.iter().find(|t| t.id == id).unwrap()
+    }
+
+    #[test]
+    fn stages_follow_files_and_latest_records() {
+        let f = devkit_fixture();
+        let s = Scanner::new(&f.0).scan(true);
+        let t1 = task(&s, "t1");
+        assert_eq!(t1.stage, Stage::Verified);
+        assert_eq!(t1.verdict.as_deref(), Some("PARTIAL"));
+        assert_eq!(t1.title, "Login");
+        assert!(t1.edited_after_approval);
+        assert_eq!(t1.open_questions, 2);
+        let checks = t1.runs.iter().find(|r| r.kind == "checks").unwrap();
+        assert_eq!(
+            checks.verdict, "PARTIAL",
+            "same-second -2 record is the newest"
+        );
+        let odd = t1.runs.iter().find(|r| r.kind == "mystery").unwrap();
+        assert!(!odd.known);
+        assert_eq!(task(&s, "t2").stage, Stage::Analyzing);
+        let t3 = task(&s, "t3");
+        assert_eq!(
+            t3.stage,
+            Stage::Other,
+            "a stray .md is previewed but is not an analysis"
+        );
+        assert!(t3.doc.as_deref().is_some_and(|d| d.ends_with("notes.md")));
+        let t4 = task(&s, "t4");
+        assert_eq!(t4.stage, Stage::Approved);
+        assert!(!t4.edited_after_approval);
+        assert_eq!(task(&s, "t5").stage, Stage::HumanVerified);
+        assert_eq!(s.loose_runs.len(), 1);
+    }
+
+    #[test]
+    fn setup_rules_and_services() {
+        let f = devkit_fixture();
+        let s = Scanner::new(&f.0).scan(true);
+        let ok = |id: &str| s.setup.iter().find(|c| c.id == id).unwrap().ok;
+        assert!(ok("router") && ok("rules") && ok("checks") && ok("project_skills"));
+        assert!(!ok("runtime") && !ok("guard"));
+        let groups: Vec<_> = s.rules.iter().map(|d| (d.group, d.name.as_str())).collect();
+        assert_eq!(
+            groups,
+            vec![
+                ("router", "CLAUDE.md"),
+                ("rules", "git.md"),
+                ("skill", "flow")
+            ]
+        );
+        assert_eq!(s.services.len(), 1);
+        assert!(!s.services[0].up, "dead pid is not up");
+        assert!(s.repo.devkit);
+    }
+
+    #[test]
+    fn bare_folder_without_devkit() {
+        let f = Fixture::new("bare");
+        let s = Scanner::new(&f.0).scan(true);
+        assert!(!s.repo.devkit);
+        assert!(s.tasks.is_empty() && s.services.is_empty() && s.rules.is_empty());
+        assert!(s.setup.iter().all(|c| !c.ok));
+    }
+
+    fn tree(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>, u128)>) {
+        for e in fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                tree(&p, out);
+            } else {
+                out.push((p.clone(), fs::read(&p).unwrap(), mtime(&p)));
+            }
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+
+    #[test]
+    fn scanning_never_writes() {
+        let f = devkit_fixture();
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        tree(&f.0, &mut before);
+        let mut sc = Scanner::new(&f.0);
+        for _ in 0..3 {
+            let _ = sc.scan(true);
+        }
+        tree(&f.0, &mut after);
+        assert!(before == after);
+    }
+
+    #[test]
+    fn cache_picks_up_new_records() {
+        let f = devkit_fixture();
+        let mut sc = Scanner::new(&f.0);
+        assert_eq!(task(&sc.scan(false), "t2").stage, Stage::Analyzing);
+        std::thread::sleep(Duration::from_millis(20));
+        f.put(
+            ".devkit/work/t2/runs/20261206T000000Z-checks.json",
+            &record("checks", "FAIL", None),
+        );
+        let s = sc.scan(false);
+        assert_eq!(task(&s, "t2").stage, Stage::Checked);
+        assert_eq!(task(&s, "t2").verdict.as_deref(), Some("FAIL"));
+    }
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn worktree_resolves_to_main_checkout() {
+        let f = Fixture::new("git");
+        let main = f.0.join("main");
+        fs::create_dir_all(&main).unwrap();
+        run_git(&main, &["init", "-q", "-b", "main"]);
+        run_git(
+            &main,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+        );
+        let wt = f.0.join("wt");
+        run_git(
+            &main,
+            &["worktree", "add", "-q", "-b", "feat", wt.to_str().unwrap()],
+        );
+        f.put("main/.devkit/work/t9/analysis.md", "# t9 Nine\n");
+        let s = Scanner::new(&wt).scan(true);
+        assert!(same_path(Path::new(&s.repo.root), &main));
+        assert!(same_path(Path::new(&s.repo.checkout), &wt));
+        assert_eq!(s.repo.branch.as_deref(), Some("feat"));
+        assert_eq!(s.tasks.len(), 1);
+        assert_eq!(s.worktrees.len(), 2);
+        assert!(s
+            .worktrees
+            .iter()
+            .any(|w| w.current && w.branch.as_deref() == Some("feat")));
+        let ex = s.setup.iter().find(|c| c.id == "devkit_excluded").unwrap();
+        assert!(!ex.ok);
+    }
+
+    #[test]
+    fn json_schema_shape() {
+        let f = devkit_fixture();
+        let v = serde_json::to_value(Scanner::new(&f.0).scan(true)).unwrap();
+        assert_eq!(v["schema"], SCHEMA);
+        for k in [
+            "repo",
+            "setup",
+            "rules",
+            "tasks",
+            "loose_runs",
+            "worktrees",
+            "services",
+        ] {
+            assert!(v.get(k).is_some(), "missing {k}");
+        }
+        for k in ["root", "checkout", "branch", "git", "devkit"] {
+            assert!(v["repo"].get(k).is_some(), "missing repo.{k}");
+        }
+        let t = v["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == "t1")
+            .unwrap();
+        for k in [
+            "title",
+            "stage",
+            "verdict",
+            "approved",
+            "edited_after_approval",
+            "open_questions",
+            "runs",
+            "doc",
+            "updated",
+            "path",
+        ] {
+            assert!(t.get(k).is_some(), "missing task.{k}");
+        }
+        assert_eq!(t["stage"], "verified");
+        assert_eq!(
+            v["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["id"] == "t5")
+                .unwrap()["stage"],
+            "human_verified"
+        );
+    }
+
+    #[test]
+    fn git_status_does_not_touch_the_index() {
+        let f = Fixture::new("lock");
+        run_git(&f.0, &["init", "-q", "-b", "main"]);
+        f.put("a.txt", "one\n");
+        run_git(&f.0, &["add", "a.txt"]);
+        run_git(
+            &f.0,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "-m",
+                "init",
+            ],
+        );
+        // Same content, new mtime: a plain `git status` would refresh and rewrite the index.
+        std::thread::sleep(Duration::from_millis(1100));
+        f.put("a.txt", "one\n");
+        let index = f.0.join(".git/index");
+        let before = (fs::read(&index).unwrap(), mtime(&index));
+        let _ = Scanner::new(&f.0).scan(true);
+        assert!(
+            before == (fs::read(&index).unwrap(), mtime(&index)),
+            "index rewritten"
+        );
+    }
+
+    #[test]
+    fn kind_names() {
+        assert_eq!(kind_from_name("20261214T041220Z-checks.json"), "checks");
+        assert_eq!(kind_from_name("20261214T041220Z-checks-3.json"), "checks");
+        assert_eq!(kind_from_name("20261214T041220Z-runtime.json"), "runtime");
+    }
+}

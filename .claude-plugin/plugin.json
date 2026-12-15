@@ -1,0 +1,9 @@
+{
+  "name": "kitdeck",
+  "version": "0.1.0",
+  "description": "Skill that reads a repo's devkit state through the kitdeck CLI (read-only)",
+  "author": {
+    "name": "JunQ"
+  },
+  "license": "MIT"
+}

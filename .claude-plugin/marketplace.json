@@ -1,0 +1,14 @@
+{
+  "name": "kitdeck",
+  "owner": {
+    "name": "JunQ"
+  },
+  "plugins": [
+    {
+      "name": "kitdeck",
+      "source": "./",
+      "description": "Read a repo's devkit state through kitdeck --json"
+    }
+  ],
+  "description": "kitdeck: read-only deck for devkit repos"
+}
