@@ -445,6 +445,14 @@
     ['phosphor', 'Phosphor', t('herdr-like terminal mono', 'herdr 계열 터미널 모노'), '#111210', '#bdee63'],
     ['midnight', 'Midnight', t('previous look', '이전 모습'), '#0f1320', '#5b9cff']
   ];
+  var FONTS = [
+    ['system', t('System font', '시스템 글꼴'), ''],
+    ['paperlogy', t('Paperlogy', '페이퍼로지'), 'font-family:Paperlogy']
+  ];
+  function setFont(name) {
+    document.documentElement.dataset.font = name; localStorage.setItem('kd.font', name);
+    (document.fonts ? document.fonts.ready : Promise.resolve()).then(function () { window.kitTerm.fit(); });
+  }
   function setTheme(name) {
     document.documentElement.dataset.theme = name; localStorage.setItem('kd.theme', name);
     window.kitTerm.retheme(); renderThemeBtn();
@@ -460,8 +468,11 @@
     var cur = document.documentElement.dataset.theme, r = el('theme').getBoundingClientRect();
     var m = document.createElement('div');
     m.className = 'menu';
-    m.innerHTML = THEMES.map(function (x) {
+    var curFont = document.documentElement.dataset.font;
+    m.innerHTML = '<div class="mh">' + t('Theme', '테마') + '</div>' + THEMES.map(function (x) {
       return '<button data-theme-pick="' + x[0] + '" class="' + (x[0] === cur ? 'on' : '') + '"><span class="sw" style="background:linear-gradient(135deg,' + x[3] + ' 55%,' + x[4] + ' 55%)"></span>' + x[1] + '<span class="tip">' + x[2] + '</span></button>';
+    }).join('') + '<div class="sep"></div><div class="mh">' + t('Font', '글꼴') + '</div>' + FONTS.map(function (x) {
+      return '<button data-font-pick="' + x[0] + '" class="' + (x[0] === curFont ? 'on' : '') + '" style="' + x[2] + '"><span class="sw" style="background:none;border:0;text-align:center">' + (x[0] === curFont ? '✓' : '') + '</span>' + x[1] + '</button>';
     }).join('');
     document.body.appendChild(m);
     m.style.left = r.left + 'px'; m.style.top = (r.top - m.offsetHeight - 6) + 'px';
@@ -469,6 +480,8 @@
   document.addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('[data-theme-pick]');
     if (b) setTheme(b.getAttribute('data-theme-pick'));
+    var fb = e.target.closest && e.target.closest('[data-font-pick]');
+    if (fb) setFont(fb.getAttribute('data-font-pick'));
     if (!e.target.closest || !e.target.closest('#theme')) closeMenu();
   });
   renderThemeBtn();
@@ -521,12 +534,20 @@
   el('top').addEventListener('click', function (e) {
     if (e.target.closest('#wide')) { document.body.classList.toggle('widepanel'); renderTop(); setTimeout(window.kitTerm.fit, 50); }
   });
-  function drag(handle, onMove) {
+  // Every split drags: sidebar | terminal | panel, and list / preview inside the panel. Sizes are remembered;
+  // double-click a handle to go back to the default.
+  function setSize(k, v) {
+    if (v == null) { document.documentElement.style.removeProperty('--' + k); localStorage.removeItem('kd.' + k); }
+    else { document.documentElement.style.setProperty('--' + k, v); localStorage.setItem('kd.' + k, v); }
+    window.kitTerm.fit();
+  }
+  function drag(handle, onMove, key) {
+    handle.addEventListener('dblclick', function () { if (key) { document.body.classList.remove('widepanel'); setSize(key, null); } });
     handle.addEventListener('mousedown', function (e) {
       e.preventDefault();
-      document.body.style.userSelect = 'none';
+      document.body.classList.add('resizing', handle.classList.contains('handle-y') ? 'ry' : 'rx');
       function mv(ev) { onMove(ev); window.kitTerm.fit(); }
-      function up() { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); document.body.style.userSelect = ''; }
+      function up() { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); document.body.classList.remove('resizing', 'rx', 'ry'); }
       document.addEventListener('mousemove', mv);
       document.addEventListener('mouseup', up);
     });
@@ -534,13 +555,17 @@
   drag(el('phandle'), function (ev) {
     document.body.classList.remove('widepanel');
     var w = Math.max(320, Math.min(window.innerWidth - 560, window.innerWidth - ev.clientX));
-    document.documentElement.style.setProperty('--pw', w + 'px');
-  });
+    setSize('pw', w + 'px');
+  }, 'pw');
+  drag(el('shandle'), function (ev) {
+    setSize('sw', Math.max(150, Math.min(460, ev.clientX)) + 'px');
+  }, 'sw');
+  el('shandle').title = el('phandle').title = el('vhandle').title = t('Drag to resize, double-click to reset', '드래그해서 크기 조절, 더블클릭하면 기본값');
   drag(el('vhandle'), function (ev) {
     var r = el('panel').getBoundingClientRect(), top = el('list').getBoundingClientRect().top;
     var h = Math.max(80, Math.min(r.bottom - top - 120, ev.clientY - top));
-    document.documentElement.style.setProperty('--lh', h + 'px');
-  });
+    setSize('lh', h + 'px');
+  }, 'lh');
   T.event.listen('tauri://drag-enter', function () { document.body.classList.add('dragging'); });
   T.event.listen('tauri://drag-leave', function () { document.body.classList.remove('dragging'); });
   T.event.listen('tauri://drag-drop', function (e) {

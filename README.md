@@ -34,6 +34,10 @@ Add a project with **+ 프로젝트 추가 / Add project** or by dropping a fold
 | `⌘R` | refresh the panel now (files every 2 s, Git every 15 s, other projects every 30 s) |
 | `1`-`4` `↑`/`↓` `/` | panel tabs, move, filter — when the panel has focus |
 
+Splits: drag the edges between the sidebar, the terminal and the panel, and between the panel's list and preview; sizes are remembered and a double-click resets one. Drag the window by its top bar (the empty part of the tab strip and the panel header).
+
+Font: the UI uses the system font (Apple SD Gothic Neo / Segoe UI and Malgun Gothic); Paperlogy (OFL-1.1, `ui/fonts`) can be picked from the palette menu.
+
 Themes: the palette button at the bottom left switches between Graphite (Zed-like slate, default), Ink (Orca / Linear near-black), Phosphor (herdr-like terminal mono) and Midnight (the earlier look). Themes only swap color and shape tokens in `ui/style.css`; the terminal follows them.
 
 The Rules tab draws the docs as the tree Claude reads: from `CLAUDE.md` down the links each doc makes. Docs no router path reaches are listed apart.
@@ -79,7 +83,7 @@ This repo is also a Claude Code plugin with one skill, `kitdeck`, that teaches C
 | `core/` | `kitdeck-core`: the scanner (tests live here) |
 | `cli/` | `kitdeck --json` |
 | `app/` | Tauri shell: `scan`, `read_text` (files under a project only), project list, folder picker; `pty.rs` terminal sessions |
-| `ui/` | the window: plain HTML, CSS and JS; `npm run vendor` copies into `ui/vendor` xterm.js (MIT), Pretendard and Geist Mono fonts (OFL-1.1) and the Lucide icons used (ISC). Nothing loads from the network |
+| `ui/` | the window: plain HTML, CSS and JS; `npm run vendor` copies into `ui/vendor` xterm.js (MIT), the Geist Mono font (OFL-1.1) and the Lucide icons used (ISC). Nothing loads from the network |
 | `skills/kitdeck` | Claude skill |
 
 ## Develop

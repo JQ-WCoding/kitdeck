@@ -1,5 +1,6 @@
 // Copies third-party UI assets from node_modules into ui/vendor; the UI has no bundler and loads nothing from the network.
-// xterm.js (MIT), Pretendard (OFL-1.1), Geist Mono (OFL-1.1), Lucide icons (ISC, the ones listed below).
+// xterm.js (MIT), Geist Mono (OFL-1.1), Lucide icons (ISC, the ones listed below).
+// The UI font Paperlogy (OFL-1.1) is not on npm; its files live in ui/fonts with the license.
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 const nm = (f) => new URL('../node_modules/' + f, import.meta.url);
 const out = new URL('../ui/vendor/', import.meta.url);
@@ -7,7 +8,6 @@ mkdirSync(new URL('fonts/', out), { recursive: true });
 for (const f of ['@xterm/xterm/lib/xterm.js', '@xterm/xterm/css/xterm.css', '@xterm/addon-fit/lib/addon-fit.js']) {
   copyFileSync(nm(f), new URL(f.split('/').pop(), out));
 }
-copyFileSync(nm('pretendard/dist/web/variable/woff2/PretendardVariable.woff2'), new URL('fonts/PretendardVariable.woff2', out));
 copyFileSync(nm('geist/dist/fonts/geist-mono/GeistMono-Variable.woff2'), new URL('fonts/GeistMono-Variable.woff2', out));
 
 const ICONS = ['sparkles', 'terminal', 'panel-right', 'maximize-2', 'minimize-2', 'x', 'play', 'folder-plus', 'git-branch',

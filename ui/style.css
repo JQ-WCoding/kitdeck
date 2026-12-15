@@ -1,9 +1,12 @@
 /* kitdeck UI. Themes set tokens only; layout and density live below and never read colors directly. */
-@font-face { font-family: "Pretendard Variable"; src: url("vendor/fonts/PretendardVariable.woff2") format("woff2"); font-weight: 45 920; font-display: swap; }
+@font-face { font-family: "Paperlogy"; src: url("fonts/Paperlogy-4Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Paperlogy"; src: url("fonts/Paperlogy-5Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Paperlogy"; src: url("fonts/Paperlogy-6SemiBold.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Paperlogy"; src: url("fonts/Paperlogy-7Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("vendor/fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 
 :root {
-  --sans: "Pretendard Variable", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic", sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic", sans-serif;
   --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Apple SD Gothic Neo", "Malgun Gothic", monospace;
   --ui: var(--sans);
   --term-font: Menlo, "SF Mono", Consolas, "D2Coding", "Apple SD Gothic Neo", "Malgun Gothic", monospace;
@@ -11,6 +14,9 @@
   --sw: 212px; --bar: 34px;
   --r: 6px; --r-s: 4px; --pill-r: 999px;
 }
+
+/* optional UI font; the default follows the system font */
+[data-font="paperlogy"] { --sans: "Paperlogy", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", "Malgun Gothic", sans-serif; }
 
 /* midnight: the previous look, kept for comparison */
 :root, [data-theme="midnight"] {
@@ -51,10 +57,10 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: var(--fs)/1.45 var(--ui); overflow: hidden; -webkit-user-select: none; user-select: none; -webkit-font-smoothing: antialiased; }
-#app { display: grid; grid-template-columns: var(--sw) minmax(0, 1fr) 4px var(--pw, 400px); height: 100vh; }
-body.nopanel #app { grid-template-columns: var(--sw) minmax(0, 1fr) 0 0; }
+#app { display: grid; grid-template-columns: var(--sw) 4px minmax(0, 1fr) 4px var(--pw, 400px); height: 100vh; }
+body.nopanel #app { grid-template-columns: var(--sw) 4px minmax(0, 1fr) 0 0; }
 body.nopanel #panel, body.nopanel #phandle { display: none; }
-body.widepanel #app { grid-template-columns: var(--sw) minmax(0, 1fr) 4px 60vw; }
+body.widepanel #app { grid-template-columns: var(--sw) 4px minmax(0, 1fr) 4px 60vw; }
 button { font: inherit; color: inherit; cursor: pointer; }
 svg.i { width: 14px; height: 14px; flex: none; stroke-width: 1.75; vertical-align: -2px; }
 svg.i.s { width: 12px; height: 12px; }
@@ -63,7 +69,7 @@ svg.i.s { width: 12px; height: 12px; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* sidebar */
-#side { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+#side { background: var(--side); display: flex; flex-direction: column; min-height: 0; }
 .drag { height: 28px; flex: none; }
 .brand { display: flex; align-items: center; gap: 7px; padding: 0 14px 10px; font-weight: 650; font-size: var(--fs-h); }
 .logo { width: 13px; height: 13px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) 0 35%, transparent 35% 45%, var(--green) 45%); }
@@ -122,7 +128,13 @@ svg.i.s { width: 12px; height: 12px; }
 kbd { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; margin-right: 4px; }
 
 /* right panel: devkit deck */
-.handle-x { cursor: col-resize; background: transparent; border-left: 1px solid var(--line); }
+.handle-x { cursor: col-resize; background: transparent; border-left: 1px solid var(--line); position: relative; z-index: 2; }
+.handle-x::after { content: ""; position: absolute; inset: 0 -3px; }
+.handle-y { position: relative; z-index: 2; }
+.handle-y::after { content: ""; position: absolute; inset: -3px 0; }
+body.resizing, body.resizing * { cursor: inherit !important; }
+body.resizing.rx { cursor: col-resize; } body.resizing.ry { cursor: row-resize; }
+body.resizing .term { pointer-events: none; }
 .handle-x:hover, .handle-y:hover { background: var(--accent); }
 .handle-y { height: 3px; cursor: row-resize; background: transparent; border-top: 1px solid var(--line); flex: none; }
 #panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg); }
@@ -217,7 +229,7 @@ pre.log { font-family: var(--mono); font-size: var(--fs-xs); background: var(--p
 [data-theme="ink"] .md .lnk { color: var(--blue); }
 
 #empty[hidden] { display: none; }
-#empty { position: absolute; inset: 0 0 0 var(--sw); display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px; color: var(--muted); background: var(--bg); }
+#empty { position: absolute; inset: 0 0 0 calc(var(--sw) + 4px); display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px; color: var(--muted); background: var(--bg); }
 #empty .drop { padding: 34px 50px; border: 1px dashed var(--guide); border-radius: 12px; text-align: center; }
 #empty button { padding: 6px 14px; border-radius: var(--r); border: 1px solid var(--primary-line); background: var(--primary-bg); color: var(--primary-fg); }
 body.dragging #empty .drop, body.dragging #side { outline: 2px dashed var(--accent); outline-offset: -6px; }
@@ -228,6 +240,8 @@ body.dragging #empty .drop, body.dragging #side { outline: 2px dashed var(--acce
 .menu button:hover { background: var(--panel2); color: var(--text); }
 .menu button.on { color: var(--text); }
 .menu .sw { width: 22px; height: 14px; border-radius: 3px; flex: none; border: 1px solid rgba(255, 255, 255, .12); }
+.menu .mh { padding: 6px 8px 3px; color: var(--dim); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .4px; }
+.menu .sep { height: 1px; background: var(--line); margin: 4px 2px; }
 .menu .tip { color: var(--dim); font-size: var(--fs-xs); margin-left: auto; }
 .toast { position: fixed; z-index: 30; left: 50%; top: 44px; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--line); color: var(--text); padding: 4px 12px; border-radius: var(--pill-r); font-size: var(--fs-s); font-family: var(--mono); pointer-events: none; opacity: 0; transition: opacity .15s; }
 .toast.on { opacity: 1; }
