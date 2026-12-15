@@ -4,7 +4,7 @@
   'use strict';
   var T = window.__TAURI__;
   var invoke = T.core.invoke;
-  var KO = (navigator.language || '').toLowerCase().indexOf('ko') === 0;
+  var KO = document.documentElement.lang === 'ko';
   function t(en, ko) { return KO ? ko : en; }
   function base(p) { var a = String(p).split(/[\\/]/); return a[a.length - 1] || p; }
   function esc(s) { return window.kitMd.esc(s); }
@@ -15,8 +15,14 @@
   };
   // Background, text, cursor and selection follow the app theme (CSS tokens in style.css).
   function css(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+  // Light themes need darker ANSI colors to stay readable on a white background.
+  var ANSI_LIGHT = {
+    black: '#1c2024', red: '#ce2c31', green: '#218358', yellow: '#ab6400', blue: '#0d74ce', magenta: '#8e4ec6', cyan: '#107d98', white: '#8b8d98',
+    brightBlack: '#60646c', brightRed: '#dc3e42', brightGreen: '#2b9a66', brightYellow: '#c47a00', brightBlue: '#0090ff', brightMagenta: '#9a5cd0', brightCyan: '#0e95b5', brightWhite: '#b9bbc6'
+  };
   function theme() {
-    var o = {}; for (var k in ANSI) o[k] = ANSI[k];
+    var o = {}, src = css('--scheme') === 'light' ? ANSI_LIGHT : ANSI;
+    for (var k in src) o[k] = src[k];
     o.background = css('--term-bg'); o.foreground = css('--term-fg'); o.cursor = css('--accent'); o.cursorAccent = css('--term-bg'); o.selectionBackground = css('--term-sel');
     return o;
   }
@@ -138,6 +144,7 @@
       var hit = sessions.filter(function (s) { return s.project === proj && s.cwd === cwd && s.alive; });
       if (hit.length) show(hit[hit.length - 1]); else open(proj, cwd, null, label);
     },
+    countProject: function (p) { return sessions.filter(function (s) { return s.project === p && s.alive; }).length; },
     count: function (cwd) { return sessions.filter(function (s) { return s.cwd === cwd && s.alive; }).length; },
     closeActive: function () { var s = byUid(active[project]); if (s) close(s); },
     closeProject: function (p) { sessions.filter(function (s) { return s.project === p; }).forEach(close); },

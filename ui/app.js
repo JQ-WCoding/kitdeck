@@ -5,7 +5,8 @@
   var T = window.__TAURI__;
   var invoke = T.core.invoke;
   var esc = window.kitMd.esc;
-  var KO = (navigator.language || '').toLowerCase().indexOf('ko') === 0;
+  // Language: English by default, Korean when the system (or the palette menu) says so. Set by boot.js.
+  var KO = document.documentElement.lang === 'ko';
   function t(en, ko) { return KO ? ko : en; }
   function ic(n, cls) { return '<svg class="i' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' + ((window.kitIcons || {})[n] || '') + '</svg>'; }
   window.kitIc = ic;
@@ -35,7 +36,7 @@
     flow_start: t('Set up', '세팅'), flow_build: t('Analyze · build', '분석 · 개발'), flow_check: t('Check · run', '점검 · 실행'), flow_ship: t('Commit · PR', '커밋 · PR'),
     flow_review: t('Review', '리뷰'), flow_tidy: t('Tidy up', '정리'), flow_other: t('Other devkit skills', '그 밖의 devkit 스킬'), proj_skill: t('This project\'s skills', '이 프로젝트 스킬'),
     nodevkit: t('devkit plugin not installed', 'devkit 플러그인이 설치되어 있지 않음'),
-    tree: t('From the router — the order Claude reads', '라우터에서 시작 — Claude가 읽는 순서'), orphan: t('docs/rules not linked from the router', '라우터에서 연결 안 된 docs/rules'),
+    tree: t('From the router — links Claude can follow', '라우터에서 시작 — Claude가 따라갈 수 있는 링크'), orphan: t('Not reachable from the router', '라우터에서 닿지 않는 문서'),
     router: t('Router', '라우터'), rules: 'docs/rules', guide: 'docs/guide', agent: t('Agents', '에이전트'), skill: t('Project skills', '프로젝트 스킬'),
     wt: 'Worktree', svc: t('run-app services', 'run-app 서비스'), chk: t('Checklist', '체크리스트'), run: t('Records without a task', '작업 없는 실행 기록')
   };
@@ -148,7 +149,7 @@
           '<span class="tg">' + guides.map(function (g) { return '<i class="' + g + '"></i>'; }).join('') +
           '<i class="me' + (r.kids && !f && !folded ? ' kids' : '') + '" style="--c:' + (DOCCOLOR[d.group] || 'var(--dim)') + '"></i></span>' +
           '<div class="body"><div class="doctitle">' + (r.kids && !f ? '<span class="fold' + (folded ? '' : ' open') + '" data-fold="d|' + esc(d.path) + '">' + ic('chevron-right', 's') + '</span>' : '') +
-          esc(d.title || d.name) + (d.group === 'skill' ? ' <span class="kind">' + t('skill', '스킬') + '</span>' : d.group === 'agent' ? ' <span class="kind">' + t('agent', '에이전트') + '</span>' : '') + (folded ? ' <span class="more">+' + countUnder(r, d) + '</span>' : '') + '</div>' +
+          esc(d.title || d.name) + loadBadge(r.mode) + (d.group === 'skill' ? ' <span class="kind">' + t('skill', '스킬') + '</span>' : d.group === 'agent' ? ' <span class="kind">' + t('agent', '에이전트') + '</span>' : '') + (folded ? ' <span class="more">+' + countUnder(r, d) + '</span>' : '') + '</div>' +
           '<div class="docpath">' + esc(relPath(d.path)) + (d.summary ? ' · ' + esc(d.summary) : '') + '</div></div>' +
           '<div class="side links" title="' + t('links to', '연결한 문서') + '">' + (d.links.length ? d.links.length + ' →' : '') + '</div>' });
       });
@@ -202,25 +203,36 @@
 
   // Claude reads rules from the router (CLAUDE.md) down its links; show that reading order as a tree,
   // then whatever no router path reaches.
+  function loadBadge(m) {
+    if (!m) return '';
+    var L = { always: [t('always', '항상'), t('Loaded with CLAUDE.md at session start', '세션 시작 때 CLAUDE.md 와 함께 읽힘')],
+      demand: [t('on demand', '필요 시'), t('A plain link: Claude opens it when the task calls for it', '일반 링크: 작업에 필요하다고 판단할 때 Claude가 엽니다')],
+      none: [t('unlinked', '연결 없음'), t('Nothing Claude loads points here; it is likely never read', 'Claude가 읽는 문서 어디서도 가리키지 않아 읽히지 않을 가능성이 큽니다')] }[m];
+    return ' <span class="load ' + m + '" title="' + esc(L[1]) + '">' + esc(L[0]) + '</span>';
+  }
   function countUnder(r) { return r.desc || 0; }
   function ruleTree(s) {
     var by = {}, seen = {}, rows = [];
     s.rules.forEach(function (d) { by[d.path] = d; });
     // guides: one cell per level above this row; 'v' line continues, 'n' blank, 't' tee, 'l' last child.
-    function walk(d, above, conn, group, hidden) {
+    function walk(d, above, conn, group, hidden, mode) {
       seen[d.path] = true;
-      var row = { d: d, guides: conn ? above.concat([conn]) : above, group: group, kids: false, hidden: !!hidden };
+      var row = { d: d, guides: conn ? above.concat([conn]) : above, group: group, kids: false, hidden: !!hidden, mode: mode };
       rows.push(row);
-      var kids = d.links.map(function (p) { return by[p]; }).filter(function (k) { return k && !seen[k.path]; });
-      kids.forEach(function (k) { seen[k.path] = true; });
+      // children: @imports first (loaded with this doc), then plain links (opened when Claude decides to)
+      var always = mode === 'always';
+      var kids = (d.imports || []).map(function (p) { return [by[p], always ? 'always' : 'demand']; })
+        .concat(d.links.map(function (p) { return [by[p], 'demand']; }))
+        .filter(function (k) { return k[0] && !seen[k[0].path]; });
+      kids.forEach(function (k) { seen[k[0].path] = true; });
       row.kids = kids.length > 0;
       var next = conn ? above.concat([conn === 't' ? 'v' : 'n']) : above;
       row.under = kids.length;
-      kids.forEach(function (k, i) { walk(k, next, i === kids.length - 1 ? 'l' : 't', group, hidden || FOLD['d|' + d.path]); });
+      kids.forEach(function (k, i) { walk(k[0], next, i === kids.length - 1 ? 'l' : 't', group, hidden || FOLD['d|' + d.path], k[1]); });
     }
-    s.rules.filter(function (d) { return d.group === 'router'; }).forEach(function (d) { walk(d, [], null, 'tree'); });
+    s.rules.filter(function (d) { return d.group === 'router'; }).forEach(function (d) { walk(d, [], null, 'tree', false, 'always'); });
     ['rules', 'guide', 'skill', 'agent'].forEach(function (g) {
-      s.rules.filter(function (d) { return d.group === g && !seen[d.path]; }).forEach(function (d) { walk(d, [], null, g === 'rules' ? 'orphan' : g); });
+      s.rules.filter(function (d) { return d.group === g && !seen[d.path]; }).forEach(function (d) { walk(d, [], null, g === 'rules' ? 'orphan' : g, false, g === 'rules' || g === 'guide' ? 'none' : ''); });
     });
     // descendants per row (for the "+N" on a folded node)
     rows.forEach(function (r, i) { var n = 0, depth = r.guides.length; for (var j = i + 1; j < rows.length && rows[j].guides.length > depth && rows[j].group === r.group; j++) n++; r.desc = n; });
@@ -260,7 +272,8 @@
             '<button class="wc" data-claude="' + esc(w.path) + '" title="' + t('Start Claude here', '여기서 Claude 시작') + '">' + ic('play', 's') + '</button></div>';
         }).join('') + '</div>';
       }
-      return '<div class="proj' + (p.path === S.cur ? ' on' : '') + '" data-path="' + esc(p.path) + '"><div class="name">' + esc(base(p.path)) +
+      return '<div class="proj' + (p.path === S.cur ? ' on' : '') + '" data-path="' + esc(p.path) + '" title="' + esc(p.path) + '"><div class="name"><span class="ini">' + esc(base(p.path).replace(/[^A-Za-z0-9가-힣]/g, '').slice(0, 2)) +
+        (window.kitTerm.countProject(p.path) ? '<i></i>' : '') + '</span><span class="nm">' + esc(base(p.path)) + '</span>' +
         '</div><div class="meta">' + meta + '</div>' + bar + wts + '<button class="x" data-rm="' + esc(p.path) + '" title="' + t('Remove from list', '목록에서 빼기') + '">' + ic('x', 's') + '</button></div>';
     }).join('');
   }
@@ -299,7 +312,7 @@
     return s.tasks.filter(function (x) { return (x.stage === 'verified' || x.stage === 'human_verified') && x.updated < cut; });
   }
   function actBtn(cmd, label, icon) {
-    return '<button class="act" data-act="' + esc(cmd) + '" title="' + esc(t('New Claude session: ', '새 Claude 세션: ') + cmd) + '">' + ic(icon || 'play', 's') + esc(label) + '</button>';
+    return '<button class="act" data-act="' + esc(cmd) + '" title="' + esc(t('New Claude session: ', '새 Claude 세션: ') + cmd) + '">' + ic(icon || 'play', 's') + '<span class="al">' + esc(label) + '</span></button>';
   }
   // Which devkit step left which trace: the task row's stage comes from these, newest step wins.
   function flow(d) {
@@ -331,6 +344,8 @@
         html += actBtn(cmd, (CHECK[c.id] || [c.id])[0] + ' ' + t('set up', '세팅'), 'settings');
       });
       html += actBtn('/devkit:setup', t('Review setup', '세팅 다시 보기'), 'refresh-cw');
+    } else if (s && S.tab === 'rules') {
+      html += '<div class="legend">' + loadBadge('always') + t('loaded at start', '시작 때 읽힘') + loadBadge('demand') + t('opened when needed', '필요할 때 열림') + loadBadge('none') + t('likely never read', '읽히지 않을 수 있음') + '</div>';
     } else if (s && S.tab === 'run') {
       html += actBtn('/devkit:run-app up', t('Start app', '앱 띄우기'), 'play') + actBtn('/devkit:run-app status', t('Status', '상태'), 'server') + actBtn('/devkit:run-app down', t('Stop app', '앱 멈추기'), 'x');
     } else if (s && S.tab === 'tasks') {
@@ -454,13 +469,14 @@
       if (d.doc) h += '<div class="docname">' + esc(base(d.doc)) + '</div><div class="md" id="doc"></div>';
     } else if (it.kind === 'doc') {
       var all = (snap() || { rules: [] }).rules;
-      var back = all.filter(function (x) { return x.links.indexOf(d.path) >= 0; });
+      var back = all.filter(function (x) { return x.links.indexOf(d.path) >= 0 || (x.imports || []).indexOf(d.path) >= 0; });
       var chipFor = function (x) { return '<span class="chip doclink" data-doc="' + esc(x.path) + '">' + esc(x.title || x.name) + '</span>'; };
       h += '<h2 class="title">' + esc(d.title || d.name) + '</h2><div class="sub"><span class="chip" style="color:' + (DOCCOLOR[d.group] || 'var(--dim)') + '">' + esc(GROUP[d.group] || d.group) + '</span>' +
         (back.length ? '' : (d.group === 'router' ? '' : '<span class="chip" style="color:var(--yellow)">' + t('nothing links here', '연결하는 문서 없음') + '</span>')) + '</div>' +
         '<div class="loc">' + esc(d.path) + '</div>' +
         (back.length ? '<div class="rel"><span>' + t('Linked from', '여기를 연결한 문서') + '</span>' + back.map(chipFor).join('') + '</div>' : '') +
-        (d.links.length ? '<div class="rel"><span>' + t('Links to', '이 문서가 연결한 문서') + '</span>' + d.links.map(function (p) { var x = all.filter(function (y) { return y.path === p; })[0]; return x ? chipFor(x) : ''; }).join('') + '</div>' : '') +
+        ((d.imports || []).length ? '<div class="rel"><span>' + t('Imports (loaded with it)', '@ 가져오기 (함께 읽힘)') + '</span>' + d.imports.map(function (p) { var x = all.filter(function (y) { return y.path === p; })[0]; return x ? chipFor(x) : '<span class="chip">' + esc(base(p)) + '</span>'; }).join('') + '</div>' : '') +
+        (d.links.length ? '<div class="rel"><span>' + t('Links to (opened when needed)', '링크 (필요할 때 열림)') + '</span>' + d.links.map(function (p) { var x = all.filter(function (y) { return y.path === p; })[0]; return x ? chipFor(x) : ''; }).join('') + '</div>' : '') +
         '<div class="md" id="doc"></div>';
     } else if (it.kind === 'wt') {
       h += '<h2 class="title">' + esc(base(d.path)) + (d.current ? ' <span class="chip">' + t('this checkout', '현재 위치') + '</span>' : '') + '</h2><div class="loc">' + esc(d.path) + '</div>' +
@@ -500,7 +516,7 @@
   }
 
   function pick() { invoke('pick_folder').then(function (p) { if (p) addPath(p); }); }
-  el('add').innerHTML = ic('folder-plus') + t('Add project', '프로젝트 추가');
+  el('add').innerHTML = ic('folder-plus') + '<span>' + t('Add project', '프로젝트 추가') + '</span>'; el('add').title = t('Add project', '프로젝트 추가');
   el('sectProjects').textContent = t('Projects', '프로젝트');
   el('add').addEventListener('click', pick);
   el('empty').innerHTML = '<div class="drop"><div style="font-size:15px;color:var(--text);margin-bottom:6px">' + t('Add a repository', '저장소를 추가하세요') + '</div>' +
@@ -600,26 +616,34 @@
 
   // Themes: tokens only (style.css). The terminal picks up the new colors too.
   var THEMES = [
-    ['graphite', 'Graphite', t('Zed-like slate', 'Zed 계열 슬레이트'), '#18191b', '#0090ff'],
-    ['ink', 'Ink', t('Orca / Linear near-black', 'Orca·Linear 계열 블랙'), '#111111', '#eeeeee'],
-    ['phosphor', 'Phosphor', t('herdr-like terminal mono', 'herdr 계열 터미널 모노'), '#111210', '#bdee63'],
-    ['midnight', 'Midnight', t('previous look', '이전 모습'), '#0f1320', '#5b9cff']
+    ['auto', t('Match system', '시스템 따라가기'), t('light or dark with macOS / Windows', 'OS 라이트·다크에 맞춤'), '#18191b', '#fcfcfd'],
+    ['graphite', 'Graphite', t('dark · slate', '다크 · 슬레이트'), '#18191b', '#0090ff'],
+    ['ink', 'Ink', t('dark · near-black', '다크 · 블랙'), '#111111', '#eeeeee'],
+    ['graphite-light', 'Graphite Light', t('light · slate', '라이트 · 슬레이트'), '#fcfcfd', '#0090ff'],
+    ['paper', 'Paper', t('light · white', '라이트 · 화이트'), '#ffffff', '#202020']
   ];
   var FONTS = [
     ['system', t('System font', '시스템 글꼴'), ''],
     ['paperlogy', t('Paperlogy', '페이퍼로지'), 'font-family:Paperlogy']
   ];
+  var LANGS = [['auto', t('Match system', '시스템 따라가기')], ['en', 'English'], ['ko', '한국어']];
   function setFont(name) {
     document.documentElement.dataset.font = name; localStorage.setItem('kd.font', name);
     (document.fonts ? document.fonts.ready : Promise.resolve()).then(function () { window.kitTerm.fit(); });
   }
-  function setTheme(name) {
-    document.documentElement.dataset.theme = name; localStorage.setItem('kd.theme', name);
+  var DARK_MQ = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+  function themePref() { return localStorage.getItem('kd.theme') || 'auto'; }
+  function applyTheme() {
+    var p = themePref(), light = DARK_MQ && DARK_MQ.matches;
+    if (!THEMES.some(function (x) { return x[0] === p; })) p = 'auto';
+    document.documentElement.dataset.theme = p === 'auto' ? (light ? 'graphite-light' : 'graphite') : p;
     window.kitTerm.retheme(); renderThemeBtn();
   }
+  function setTheme(name) { localStorage.setItem('kd.theme', name); applyTheme(); }
+  if (DARK_MQ && DARK_MQ.addEventListener) DARK_MQ.addEventListener('change', function () { if (themePref() === 'auto') applyTheme(); });
+  function setLang(l) { localStorage.setItem('kd.lang', l); location.reload(); }
   function renderThemeBtn() {
-    var cur = document.documentElement.dataset.theme;
-    el('theme').innerHTML = ic('palette'); el('theme').title = t('Theme', '테마') + ': ' + cur;
+    el('theme').innerHTML = ic('palette'); el('theme').title = t('Theme, font, language', '테마 · 글꼴 · 언어');
   }
   function closeMenu() { var m = document.querySelector('.menu'); if (m) m.remove(); }
   el('theme').addEventListener('click', function (e) {
@@ -628,11 +652,15 @@
     var cur = document.documentElement.dataset.theme, r = el('theme').getBoundingClientRect();
     var m = document.createElement('div');
     m.className = 'menu';
-    var curFont = document.documentElement.dataset.font;
+    var curFont = document.documentElement.dataset.font, curLang = localStorage.getItem('kd.lang') || 'auto';
+    cur = themePref();
+    function check(on) { return '<span class="sw" style="background:none;border:0;text-align:center">' + (on ? '✓' : '') + '</span>'; }
     m.innerHTML = '<div class="mh">' + t('Theme', '테마') + '</div>' + THEMES.map(function (x) {
-      return '<button data-theme-pick="' + x[0] + '" class="' + (x[0] === cur ? 'on' : '') + '"><span class="sw" style="background:linear-gradient(135deg,' + x[3] + ' 55%,' + x[4] + ' 55%)"></span>' + x[1] + '<span class="tip">' + x[2] + '</span></button>';
+      return '<button data-theme-pick="' + x[0] + '" class="' + (x[0] === cur ? 'on' : '') + '"><span class="sw" style="background:linear-gradient(135deg,' + x[3] + ' 55%,' + x[4] + ' 55%)"></span>' + x[1] + (x[0] === cur ? ' ✓' : '') + '<span class="tip">' + x[2] + '</span></button>';
     }).join('') + '<div class="sep"></div><div class="mh">' + t('Font', '글꼴') + '</div>' + FONTS.map(function (x) {
-      return '<button data-font-pick="' + x[0] + '" class="' + (x[0] === curFont ? 'on' : '') + '" style="' + x[2] + '"><span class="sw" style="background:none;border:0;text-align:center">' + (x[0] === curFont ? '✓' : '') + '</span>' + x[1] + '</button>';
+      return '<button data-font-pick="' + x[0] + '" class="' + (x[0] === curFont ? 'on' : '') + '" style="' + x[2] + '">' + check(x[0] === curFont) + x[1] + '</button>';
+    }).join('') + '<div class="sep"></div><div class="mh">' + t('Language', '언어') + '</div>' + LANGS.map(function (x) {
+      return '<button data-lang-pick="' + x[0] + '" class="' + (x[0] === curLang ? 'on' : '') + '">' + check(x[0] === curLang) + x[1] + '</button>';
     }).join('');
     document.body.appendChild(m);
     m.style.left = r.left + 'px'; m.style.top = (r.top - m.offsetHeight - 6) + 'px';
@@ -640,11 +668,28 @@
   document.addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('[data-theme-pick]');
     if (b) setTheme(b.getAttribute('data-theme-pick'));
+    var lb = e.target.closest && e.target.closest('[data-lang-pick]');
+    if (lb) setLang(lb.getAttribute('data-lang-pick'));
     var fb = e.target.closest && e.target.closest('[data-font-pick]');
     if (fb) setFont(fb.getAttribute('data-font-pick'));
     if (!e.target.closest || !e.target.closest('#theme')) closeMenu();
   });
   renderThemeBtn();
+
+  // Sidebar: full, a narrow rail of project initials, or hidden (Shift+Cmd+B). Remembered.
+  function sideMode(m) {
+    document.body.classList.toggle('siderail', m === 'rail');
+    document.body.classList.toggle('noside', m === 'hidden');
+    localStorage.setItem('kd.side', m);
+    el('sideBtn').innerHTML = ic(m === 'rail' ? 'panel-left' : 'panel-left-close');
+    el('showSide').innerHTML = ic('panel-left');
+    el('sideBtn').title = m === 'rail' ? t('Expand sidebar', '사이드바 펼치기') : t('Collapse sidebar (Shift+Cmd+B hides it)', '사이드바 접기 (⇧⌘B 숨기기)');
+    setTimeout(window.kitTerm.fit, 50);
+  }
+  function curSide() { return document.body.classList.contains('noside') ? 'hidden' : document.body.classList.contains('siderail') ? 'rail' : 'full'; }
+  el('sideBtn').addEventListener('click', function (e) { e.stopPropagation(); sideMode(curSide() === 'rail' ? 'full' : 'rail'); });
+  el('showSide').addEventListener('click', function () { sideMode('full'); });
+  sideMode(localStorage.getItem('kd.side') || 'full');
 
   function togglePanel() { document.body.classList.toggle('nopanel'); setTimeout(window.kitTerm.fit, 50); }
   document.addEventListener('keydown', function (e) {
@@ -658,6 +703,7 @@
       var k = e.key.toLowerCase();
       if (k === 't') { e.preventDefault(); e.stopPropagation(); window.kitTerm.open(S.cur, S.cur, e.shiftKey ? null : 'claude'); renderSide(); return; }
       if (k === 'w') { e.preventDefault(); e.stopPropagation(); window.kitTerm.closeActive(); renderSide(); return; }
+      if (k === 'b' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); sideMode(curSide() === 'hidden' ? 'full' : 'hidden'); return; }
       if (k === 'b') { e.preventDefault(); e.stopPropagation(); togglePanel(); return; }
       if (k === 'r') { e.preventDefault(); e.stopPropagation(); refresh(S.cur, true); loadPlugin(); return; }
       if (e.shiftKey && (e.key === ']' || e.key === '[' || e.key === '}' || e.key === '{')) { e.preventDefault(); window.kitTerm.step(e.key === ']' || e.key === '}' ? 1 : -1); return; }
@@ -677,9 +723,9 @@
     else if (e.key === '/') { e.preventDefault(); el('q').focus(); }
     else if (e.key === 'Escape') { S.filter = ''; S.stage = null; if (el('q')) el('q').value = ''; render(); }
   }, true);
-  el('newClaude').innerHTML = ic('sparkles') + 'Claude';
+  el('newClaude').innerHTML = ic('sparkles') + '<span class="lb">Claude</span>';
   el('newClaude').title = '⌘T';
-  el('newShell').innerHTML = ic('terminal') + t('Shell', '셸');
+  el('newShell').innerHTML = ic('terminal') + '<span class="lb">' + t('Shell', '셸') + '</span>';
   el('togglePanel').innerHTML = ic('panel-right');
   el('newShell').title = '⇧⌘T';
   el('newClaude').addEventListener('click', function () { if (S.cur) { window.kitTerm.open(S.cur, S.cur, 'claude'); renderSide(); } });
@@ -718,6 +764,7 @@
     setSize('pw', w + 'px');
   }, 'pw');
   drag(el('shandle'), function (ev) {
+    if (ev.clientX < 110) { setSize('sw', null); sideMode('rail'); return; }
     setSize('sw', Math.max(150, Math.min(460, ev.clientX)) + 'px');
   }, 'sw');
   el('shandle').title = el('phandle').title = el('vhandle').title = t('Drag to resize, double-click to reset', '드래그해서 크기 조절, 더블클릭하면 기본값');

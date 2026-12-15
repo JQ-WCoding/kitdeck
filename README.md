@@ -8,6 +8,10 @@ A desktop workspace for running Claude Code across your repositories, with each 
 
 The panel only reads: files, `git --no-optional-locks` and local ports. The one write to a repo is Archive on the Tasks tab, which moves `.devkit/work/<task>` to `.devkit/archive/<task>` after a second click (move it back by hand to restore). Action buttons (Setup, Run, Tasks, and "own session" on Skills) each open a new Claude terminal tab running `claude '<command>'`, so the session you work in is left alone; play buttons type into your Claude session without pressing Enter. The app also saves its project list.
 
+The Rules tree marks each doc by how Claude Code gets it: **always** (CLAUDE.md and its `@path` imports, loaded at session start), **on demand** (a plain markdown link; Claude opens it only when the task calls for it) and **unlinked** (nothing loaded points to it, so it is likely never read).
+
+The UI is English by default and Korean when the system language is Korean; the palette menu can pin either. Themes: Graphite and Ink (dark), Graphite Light and Paper (light), or Match system. The sidebar collapses to a rail of project initials (its header button, or drag it narrow) and hides with Shift+Cmd+B. When a pane gets too narrow for its labels, its buttons and tabs show icons only.
+
 A task's preview shows which devkit step left which record: analyze writes `analysis.md` and, at approval, `analysis.approved.md`; develop leaves no record; check, the verifier and hands-on checks (`--by user`) write run records, and the newest one sets the stage.
 
 Built with [Tauri 2](https://tauri.app) (Rust + the OS web view) and xterm.js. macOS and Windows (PowerShell).

@@ -58,7 +58,10 @@ pub struct Doc {
     /// Skill or agent description from the front matter.
     pub summary: String,
     /// Markdown files this doc links to that exist (same path form as `path`), in link order.
+    /// Claude opens these only when it decides to.
     pub links: Vec<String>,
+    /// Files pulled in with @path imports (Claude Code loads these with the doc itself).
+    pub imports: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -411,6 +414,22 @@ fn doc(group: &'static str, name: String, path: &Path) -> Doc {
             links.push(s);
         }
     }
+    let mut imports: Vec<String> = Vec::new();
+    for target in md_imports(body) {
+        let p = if let Some(rest) = target.strip_prefix("~/") {
+            match std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+                Some(h) => PathBuf::from(h).join(rest),
+                None => continue,
+            }
+        } else {
+            normalize(&dir.join(target))
+        };
+        let s = show(&p);
+        if p.is_file() && !imports.contains(&s) && s != show(path) {
+            imports.push(s);
+        }
+    }
+    links.retain(|l| !imports.contains(l));
     Doc {
         group,
         name,
@@ -418,6 +437,7 @@ fn doc(group: &'static str, name: String, path: &Path) -> Doc {
         title,
         summary: field("description"),
         links,
+        imports,
     }
 }
 
@@ -539,6 +559,52 @@ pub fn md_links(text: &str) -> Vec<&str> {
         }
     }
     out
+}
+
+/// @path imports as Claude Code reads them: a token starting with @ outside code spans and fences.
+pub fn md_imports(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut fence = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            fence = !fence;
+            continue;
+        }
+        if fence {
+            continue;
+        }
+        let mut in_code = false;
+        let mut start: Option<usize> = None;
+        for (i, ch) in line.char_indices() {
+            if ch == '`' {
+                in_code = !in_code;
+                start = None;
+                continue;
+            }
+            if in_code {
+                continue;
+            }
+            if ch == '@' && (i == 0 || line[..i].ends_with(char::is_whitespace)) {
+                start = Some(i + 1);
+            } else if let Some(s) = start {
+                if ch.is_whitespace() || ch == ')' || ch == ',' {
+                    push_import(&mut out, &line[s..i]);
+                    start = None;
+                }
+            }
+        }
+        if let Some(s) = start {
+            push_import(&mut out, &line[s..]);
+        }
+    }
+    out
+}
+
+fn push_import<'a>(out: &mut Vec<&'a str>, t: &'a str) {
+    let t = t.trim_end_matches(['.', ';', ':']);
+    if t.contains('/') || t.ends_with(".md") {
+        out.push(t);
+    }
 }
 
 /// Resolves . and .. without touching the file system, so links compare with scanned paths.
@@ -1294,6 +1360,27 @@ mod tests {
             assert!(archive_task(&f.0, bad).is_err(), "{bad}");
         }
         assert!(Scanner::new(&f.0).scan(false).tasks.is_empty());
+    }
+
+    #[test]
+    fn imports_load_with_the_doc() {
+        let f = Fixture::new("imports");
+        f.put("CLAUDE.md", "# r\nAlways: @docs/rules/a.md, and [b](docs/rules/b.md); also [a again](docs/rules/a.md).\n`@docs/rules/b.md` is code. Mail me@x.com\n```\n@docs/rules/b.md\n```\n");
+        f.put("docs/rules/a.md", "# A\n");
+        f.put("docs/rules/b.md", "# B\n");
+        let s = Scanner::new(&f.0).scan(false);
+        let r = s.rules.iter().find(|d| d.name == "CLAUDE.md").unwrap();
+        let tail = |v: &Vec<String>| {
+            v.iter()
+                .map(|p| file_name(Path::new(p)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(tail(&r.imports), vec!["a.md"]);
+        assert_eq!(
+            tail(&r.links),
+            vec!["b.md"],
+            "a link to an imported file counts once, as the import"
+        );
     }
 
     #[test]
