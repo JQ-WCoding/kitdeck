@@ -1,7 +1,7 @@
 {
   "name": "kitdeck",
-  "version": "0.1.0",
-  "description": "Skill that reads a repo's devkit state through the kitdeck CLI (read-only)",
+  "version": "0.2.0",
+  "description": "Skill that reads a repo's devkit state through the kitdeck CLI (read-only); the kitdeck desktop app shows the same state",
   "author": {
     "name": "JunQ"
   },

@@ -1,43 +1,37 @@
 # kitdeck
 
-A read-only terminal deck for one repository's [devkit](https://github.com/JQ-WCoding/devkit) state. Open it in a side pane (herdr, orca, any terminal) next to your agent and see, without asking:
+A read-only desktop app for the [devkit](https://github.com/JQ-WCoding/devkit) state of your repositories. Add your projects to the sidebar and see, per project, without asking your agent:
 
-- **Setup** — is this repo set up for devkit (CLAUDE.md, `docs/rules`, check commands, run-app config, guard, peer review, project skills, `.devkit` kept out of Git)
+- **Tasks** — every `.devkit/work/<task>` with its stage, latest check and verifier verdicts, open questions and the analysis doc (tables rendered)
 - **Rules** — CLAUDE.md, `docs/rules`, `docs/guide`, project skills and agents, with a preview
-- **Tasks** — every `.devkit/work/<task>` with its stage, latest check and verifier verdicts, open questions and the analysis doc
-- **Worktrees · Run** — worktrees with branch and uncommitted changes, run-app services and their logs
+- **Worktrees · Run** — worktrees with branch and uncommitted changes, run-app services (up or down) and their live log tail
+- **Setup** — is the repo set up for devkit, and which devkit skill sets up what is missing
 
-It works on any repo (Git info and rule docs show up everywhere) and lights up fully on repos that use devkit. It never writes: it reads files, runs read-only `git` commands and probes local ports.
+It works on any repo (Git info and rule docs show up everywhere) and lights up fully on repos that use devkit. It never writes to a repo: it reads files, runs `git --no-optional-locks` and probes local ports. The only file it writes is its own project list in the app config folder.
+
+Built with [Tauri 2](https://tauri.app) (Rust + the OS web view). macOS and Windows.
 
 ## Install
 
-Release binaries are not published yet. Build from source (Rust stable):
+Release builds are not published yet. Build from source (Rust stable, Node 18+):
 
 ```bash
-cargo install --path .        # from a clone; installs ~/.cargo/bin/kitdeck
+npm install
+npm run build          # → target/release/bundle/macos/kitdeck.app (macOS) or the .msi/.exe installer (Windows)
 ```
-
-macOS, Linux and Windows are supported. The release binary is about 0.7 MB.
 
 ## Use
 
-```bash
-kitdeck              # the repo of the current directory (a worktree shows its main repo's tasks)
-kitdeck -C ~/proj    # another repo
-kitdeck --json       # one snapshot as JSON (schema kitdeck/1), for scripts and Claude
-```
+Open kitdeck and add a project with **+ 프로젝트 추가 / Add project** or by dropping a folder on the window. A worktree or subfolder is filed under its main repository.
 
 | Key | Action |
 |---|---|
-| `Tab` `1`-`4` `h`/`l` | switch tab |
-| `j`/`k` `↑`/`↓` `g`/`G` | move |
-| `J`/`K` `PgDn`/`PgUp` | scroll the preview |
-| `/` | filter (Enter keeps, Esc clears) |
-| `f` | cycle the task stage filter |
-| `r` | refresh now (files refresh every 2 s, Git every 15 s) |
-| `q` `Esc` | quit |
+| `1`-`4` | switch tab |
+| `↑`/`↓` `j`/`k` | move |
+| `/` | filter (Esc clears) |
+| `⌘R` / `Ctrl+R` | refresh now (files refresh every 2 s, Git every 15 s, other projects every 30 s) |
 
-The UI is Korean when `KITDECK_LANG` or `LANG` starts with `ko`, English otherwise.
+The UI is Korean when the system language is Korean, English otherwise.
 
 ## Task stages
 
@@ -54,19 +48,37 @@ Derived only from files in the task folder:
 
 `?n` is the number of unchecked boxes under the analysis doc's *Needs confirmation* heading. Run records are devkit's `devkit.run/1` JSON; anything else is shown as unknown and never sets a stage.
 
-## Claude skill
+## CLI and Claude skill
 
-This repo is also a Claude Code plugin with one skill, `kitdeck`, that teaches Claude to read `kitdeck --json` and answer "where are we on this repo" questions:
+`kitdeck` (the `cli` crate) prints the same state as JSON for scripts and Claude:
+
+```bash
+cargo install --path cli
+kitdeck --json            # repo of the current directory
+kitdeck --json -C ~/proj  # another repo
+```
+
+This repo is also a Claude Code plugin with one skill, `kitdeck`, that teaches Claude to read that JSON:
 
 ```
 /plugin marketplace add <path or git url of this repo>
 /plugin install kitdeck@kitdeck
 ```
 
+## Layout
+
+| Path | What |
+|---|---|
+| `core/` | `kitdeck-core`: the scanner (tests live here) |
+| `cli/` | `kitdeck --json` |
+| `app/` | Tauri shell: commands `scan`, `read_text` (files under a project only), project list, folder picker |
+| `ui/` | the window: plain HTML, CSS and JS, no build step |
+| `skills/kitdeck` | Claude skill |
+
 ## Develop
 
 ```bash
-cargo test
-cargo clippy --all-targets -- -D warnings
-KITDECK_RENDER=~/some/repo cargo test render_real -- --ignored --nocapture   # print every tab of a real repo
+npm run dev                                   # app with live UI reload
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
 ```

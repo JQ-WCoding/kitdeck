@@ -1,28 +1,23 @@
-mod scan;
-mod ui;
-
 use std::path::PathBuf;
 
-const HELP: &str = "kitdeck - read-only deck for the current repo's devkit state
+const HELP: &str = "kitdeck - print a repo's devkit state as JSON (schema kitdeck/1)
 
-Usage: kitdeck [-C <path>] [--json]
+Usage: kitdeck [--json] [-C <path>]
 
-  -C, --path <path>  repo to show (default: the current directory)
-      --json         print one snapshot as JSON (schema kitdeck/1) and exit
+  -C, --path <path>  repo to read (default: the current directory; a worktree resolves to its main checkout)
+      --json         accepted for clarity; JSON is the only output
   -h, --help         this help
   -V, --version      version
 
-Keys: Tab/1-4 tabs · j/k move · J/K or PgDn/PgUp scroll · / filter · f stage filter · r refresh · q quit
-UI language: Korean when KITDECK_LANG or LANG starts with ko, else English.
+The desktop app (kitdeck.app / kitdeck.exe) shows the same state with a project sidebar.
 ";
 
 fn main() {
-    let mut json = false;
     let mut path: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
-            "--json" => json = true,
+            "--json" => {}
             "-C" | "--path" => match args.next() {
                 Some(p) => path = Some(PathBuf::from(p)),
                 None => fail("-C needs a path"),
@@ -40,25 +35,17 @@ fn main() {
     }
     let start = match path {
         Some(p) => p,
-        None => std::env::current_dir().unwrap_or_else(|e| {
-            fail(&format!("cannot read the current directory: {e}"));
-        }),
+        None => std::env::current_dir()
+            .unwrap_or_else(|e| fail(&format!("cannot read the current directory: {e}"))),
     };
     if !start.is_dir() {
         fail(&format!("not a directory: {}", start.display()));
     }
-    let mut scanner = scan::Scanner::new(&start);
-    let snap = scanner.scan(true);
-    if json {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&snap).expect("snapshot serializes")
-        );
-        return;
-    }
-    if let Err(e) = ui::run(scanner, snap) {
-        fail(&e.to_string());
-    }
+    let snap = kitdeck_core::Scanner::new(&start).scan(true);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&snap).expect("snapshot serializes")
+    );
 }
 
 fn fail(msg: &str) -> ! {

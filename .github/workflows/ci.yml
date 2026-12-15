@@ -3,7 +3,7 @@ on:
   push:
   pull_request:
 jobs:
-  test:
+  core:
     strategy:
       matrix:
         os: [macos-latest, windows-latest, ubuntu-latest]
@@ -13,7 +13,22 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
-      - run: cargo test
-      - run: cargo build --release
+      - run: cargo fmt --all --check
+      - run: cargo clippy -p kitdeck-core -p kitdeck --all-targets -- -D warnings
+      - run: cargo test -p kitdeck-core -p kitdeck
+  app:
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: cargo clippy -p kitdeck-app -- -D warnings
+      - run: npm run build

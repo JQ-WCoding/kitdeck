@@ -1,0 +1,10 @@
+[package]
+name = "kitdeck"
+description = "Prints a repo's devkit state as JSON (schema kitdeck/1)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kitdeck-core = { path = "../core" }
+serde_json = "1"

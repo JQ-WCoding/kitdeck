@@ -1,4 +1,4 @@
-//! Reads a repo's devkit state from disk. Never writes: only reads files, runs read-only git
+//! kitdeck core: reads a repo's devkit state from disk. Never writes: only reads files, runs read-only git
 //! commands and probes local ports and pids.
 
 use serde::Serialize;
@@ -177,6 +177,11 @@ impl Scanner {
                 git_info: GitInfo::default(),
             },
         }
+    }
+
+    /// Main checkout of the repo (where .devkit lives).
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     /// One snapshot. Task folders are re-read only when their files changed; git is asked
@@ -607,6 +612,15 @@ pub fn git(dir: &Path, args: &[&str]) -> Option<String> {
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+}
+
+/// True when `path` is inside `root` after resolving symlinks and `..` (the app reads only files under
+/// a project it was given).
+pub fn within(root: &Path, path: &Path) -> bool {
+    match (fs::canonicalize(root), fs::canonicalize(path)) {
+        (Ok(r), Ok(p)) => p.starts_with(r),
+        _ => false,
+    }
 }
 
 /// Text of a file for preview, capped so a huge file cannot stall the UI.

@@ -5,7 +5,7 @@ description: Reads the current repo's devkit state through `kitdeck --json` — 
 
 # kitdeck
 
-`kitdeck` is a read-only deck for one repo. People open it in a terminal pane; you read the same state as JSON.
+kitdeck is a read-only deck over repos that use devkit. People use its desktop app; you read the same state as JSON from its CLI.
 
 ## Read
 
@@ -14,7 +14,7 @@ kitdeck --json            # repo of the current directory (a worktree resolves t
 kitdeck --json -C <path>  # another repo
 ```
 
-If the command is missing, tell the user to install kitdeck (README: `cargo install --path .` from a clone; no release binaries yet) and stop; do not rebuild its logic by hand.
+If the command is missing, tell the user to install the CLI (README: `cargo install --path cli` from a clone of kitdeck) and stop; do not rebuild its logic by hand. The kitdeck desktop app shows the same state to people; you read the CLI's JSON.
 
 ## Fields (schema `kitdeck/1`)
 
