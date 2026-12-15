@@ -53,6 +53,12 @@ pub struct Doc {
     pub group: &'static str,
     pub name: String,
     pub path: String,
+    /// First "# " heading (skills: their name).
+    pub title: String,
+    /// Skill or agent description from the front matter.
+    pub summary: String,
+    /// Markdown files this doc links to that exist (same path form as `path`), in link order.
+    pub links: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -330,11 +336,7 @@ impl Scanner {
         for n in ["CLAUDE.md", "AGENTS.md", "CLAUDE.local.md"] {
             let p = c.join(n);
             if p.is_file() {
-                out.push(Doc {
-                    group: "router",
-                    name: n.into(),
-                    path: show(&p),
-                });
+                out.push(doc("router", n.into(), &p));
             }
         }
         for (group, dir) in [
@@ -343,21 +345,13 @@ impl Scanner {
             ("agent", ".claude/agents"),
         ] {
             for p in md_files(&c.join(dir)) {
-                out.push(Doc {
-                    group,
-                    name: file_name(&p),
-                    path: show(&p),
-                });
+                out.push(doc(group, file_name(&p), &p));
             }
         }
         for s in subdirs(&c.join(".claude/skills")) {
             let p = s.join("SKILL.md");
             if p.is_file() {
-                out.push(Doc {
-                    group: "skill",
-                    name: file_name(&s),
-                    path: show(&p),
-                });
+                out.push(doc("skill", file_name(&s), &p));
             }
         }
         out
@@ -383,6 +377,91 @@ impl Scanner {
         out.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| b.id.cmp(&a.id)));
         out
     }
+}
+
+fn doc(group: &'static str, name: String, path: &Path) -> Doc {
+    let text = read_text(path);
+    let (front, body) = split_front_matter(&text);
+    let field = |k: &str| {
+        front
+            .lines()
+            .find_map(|l| l.strip_prefix(k).and_then(|r| r.strip_prefix(':')))
+            .map(|v| v.trim().trim_matches('"').to_string())
+            .unwrap_or_default()
+    };
+    let title = body
+        .lines()
+        .find_map(|l| l.strip_prefix("# "))
+        .map(|t| t.trim().to_string())
+        .filter(|_| group != "skill")
+        .unwrap_or_else(|| {
+            let n = field("name");
+            if n.is_empty() {
+                name.clone()
+            } else {
+                n
+            }
+        });
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let mut links: Vec<String> = Vec::new();
+    for target in md_links(body) {
+        let p = normalize(&dir.join(target));
+        let s = show(&p);
+        if p.is_file() && !links.contains(&s) && s != show(path) {
+            links.push(s);
+        }
+    }
+    Doc {
+        group,
+        name,
+        path: show(path),
+        title,
+        summary: field("description"),
+        links,
+    }
+}
+
+fn split_front_matter(text: &str) -> (&str, &str) {
+    if let Some(rest) = text.strip_prefix("---\n") {
+        if let Some(end) = rest.find("\n---") {
+            let after = &rest[end + 4..];
+            return (&rest[..end], after.strip_prefix('\n').unwrap_or(after));
+        }
+    }
+    ("", text)
+}
+
+/// Relative markdown link targets: [text](path.md) or [text](path.md#anchor); skips URLs and code spans.
+pub fn md_links(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut rest = line;
+        while let Some(i) = rest.find("](") {
+            rest = &rest[i + 2..];
+            let Some(end) = rest.find(')') else { break };
+            let target = rest[..end].split('#').next().unwrap_or("").trim();
+            rest = &rest[end..];
+            if target.ends_with(".md") && !target.contains("://") && !target.starts_with('/') {
+                out.push(target);
+            }
+        }
+    }
+    out
+}
+
+/// Resolves . and .. without touching the file system, so links compare with scanned paths.
+fn normalize(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            std::path::Component::CurDir => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 fn read_task(dir: &Path, sig: u128) -> Task {
@@ -753,9 +832,20 @@ mod tests {
 
     fn devkit_fixture() -> Fixture {
         let f = Fixture::new("devkit");
-        f.put("CLAUDE.md", "# router\n");
-        f.put("docs/rules/git.md", "# git\n");
-        f.put(".claude/skills/flow/SKILL.md", "---\nname: flow\n---\n");
+        f.put(
+            "CLAUDE.md",
+            "# router\n[Git](docs/rules/git.md) · [flow](.claude/skills/flow/SKILL.md)\n",
+        );
+        f.put(
+            "docs/rules/git.md",
+            "# Git rules\nSee [guide](../guide/setup.md#top) and [web](https://x.dev/a.md).\n",
+        );
+        f.put("docs/rules/orphan.md", "# Orphan\n");
+        f.put("docs/guide/setup.md", "# Setup guide\n");
+        f.put(
+            ".claude/skills/flow/SKILL.md",
+            "---\nname: flow\ndescription: Repo flow\n---\n# Flow body\n",
+        );
         f.put(".devkit/checks.md", "npm test\n");
         let a = "# t1 Login\n\n## Needs confirmation\n- [ ] one\n- [x] done\n- [ ] two\n\n## Decision log\n- [ ] not counted\n";
         f.put(".devkit/work/t1/analysis.md", a);
@@ -850,8 +940,38 @@ mod tests {
             vec![
                 ("router", "CLAUDE.md"),
                 ("rules", "git.md"),
+                ("rules", "orphan.md"),
+                ("guide", "setup.md"),
                 ("skill", "flow")
             ]
+        );
+        let by = |n: &str| s.rules.iter().find(|d| d.name == n).unwrap();
+        let ends = |d: &Doc| {
+            d.links
+                .iter()
+                .map(|l| {
+                    Path::new(l)
+                        .strip_prefix(&f.0)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/")
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ends(by("CLAUDE.md")),
+            vec!["docs/rules/git.md", ".claude/skills/flow/SKILL.md"]
+        );
+        assert_eq!(
+            ends(by("git.md")),
+            vec!["docs/guide/setup.md"],
+            "anchor stripped, .. resolved, URL skipped"
+        );
+        assert_eq!(by("git.md").title, "Git rules");
+        let flow = by("flow");
+        assert_eq!(
+            (flow.title.as_str(), flow.summary.as_str()),
+            ("flow", "Repo flow")
         );
         assert_eq!(s.services.len(), 1);
         assert!(!s.services[0].up, "dead pid is not up");

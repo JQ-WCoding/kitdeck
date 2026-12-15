@@ -146,3 +146,11 @@ body.dragging #empty .drop, body.dragging #side { outline: 2px dashed var(--acce
 .wt:hover .wc { visibility: visible; }
 .btn-claude { margin-top: 10px; border: 1px solid var(--accent); background: var(--sel); border-radius: 7px; padding: 5px 12px; }
 #empty { left: 240px; }
+
+/* rules tree */
+.tree { font-family: var(--mono); color: var(--dim); white-space: pre; font-size: 12px; display: inline-flex; align-items: center; }
+.gdot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 2px; }
+.rel { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin: 0 0 10px; font-size: 11.5px; color: var(--muted); }
+.rel > span:first-child { margin-right: 4px; }
+.doclink { cursor: pointer; color: var(--text); }
+.doclink:hover { border-color: var(--accent); }

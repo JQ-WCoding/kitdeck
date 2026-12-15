@@ -30,6 +30,7 @@
     devkit_excluded: [t('.devkit kept out of Git', '.devkit Git 제외'), t('add .devkit/ to .git/info/exclude (record_run.py does it on the first record)', '.git/info/exclude 에 .devkit/ 추가 (record_run.py 가 첫 기록 때 해 줍니다)')]
   };
   var GROUP = {
+    tree: t('From the router — the order Claude reads', '라우터에서 시작 — Claude가 읽는 순서'), orphan: t('docs/rules not linked from the router', '라우터에서 연결 안 된 docs/rules'),
     router: t('Router', '라우터'), rules: 'docs/rules', guide: 'docs/guide', agent: t('Agents', '에이전트'), skill: t('Project skills', '프로젝트 스킬'),
     wt: 'Worktree', svc: t('run-app services', 'run-app 서비스'), chk: t('Checklist', '체크리스트'), run: t('Records without a task', '작업 없는 실행 기록')
   };
@@ -107,9 +108,15 @@
           (x.edited_after_approval ? '<span class="ed" title="' + t('edited after approval', '승인 후 수정됨') + '">✎</span>' : '') + '<span>' + age(x.updated) + '</span></div>' });
       });
     } else if (S.tab === 'rules') {
-      s.rules.forEach(function (d) {
-        if (!keep(d.group + ' ' + d.name)) return;
-        out.push({ key: 'd:' + d.path, kind: 'doc', d: d, group: d.group, html: '<span class="dot" style="background:var(--dim)"></span><div class="t1">' + esc(d.name) + '</div><div></div>' });
+      ruleTree(s).forEach(function (r) {
+        var d = r.d;
+        if (!keep(d.group + ' ' + d.name + ' ' + d.title)) return;
+        var pre = f ? '' : r.prefix;
+        out.push({ key: 'd:' + d.path, kind: 'doc', d: d, group: r.group, html:
+          '<span class="tree">' + esc(pre) + '<i class="gdot" style="background:' + (DOCCOLOR[d.group] || 'var(--dim)') + '"></i></span>' +
+          '<div style="min-width:0"><div class="t2" style="color:var(--text)">' + esc(d.title || d.name) + '</div>' +
+          '<div class="t1" style="color:var(--dim);font-size:11px">' + esc(relPath(d.path)) + (d.summary ? ' · ' + esc(d.summary) : '') + '</div></div>' +
+          '<div class="side">' + (d.links.length ? '→' + d.links.length : '') + '</div>' });
       });
     } else if (S.tab === 'run') {
       s.worktrees.forEach(function (w) {
@@ -137,6 +144,29 @@
       });
     }
     return out;
+  }
+
+  var DOCCOLOR = { router: 'var(--accent)', rules: 'var(--cyan)', guide: 'var(--gray)', skill: 'var(--violet)', agent: 'var(--yellow)' };
+  function relPath(p) { var r = S.cur || ''; return p.indexOf(r) === 0 ? p.slice(r.length).replace(/^[\\/]/, '') : p; }
+
+  // Claude reads rules from the router (CLAUDE.md) down its links; show that reading order as a tree,
+  // then whatever no router path reaches.
+  function ruleTree(s) {
+    var by = {}, seen = {}, rows = [];
+    s.rules.forEach(function (d) { by[d.path] = d; });
+    function walk(d, prefix, group) {
+      seen[d.path] = true;
+      rows.push({ d: d, prefix: prefix, group: group });
+      var kids = d.links.map(function (p) { return by[p]; }).filter(function (k) { return k && !seen[k.path]; });
+      kids.forEach(function (k) { seen[k.path] = true; });
+      var base = prefix.replace(/├─ $/, '│  ').replace(/└─ $/, '   ');
+      kids.forEach(function (k, i) { walk(k, base + (i === kids.length - 1 ? '└─ ' : '├─ '), group); });
+    }
+    s.rules.filter(function (d) { return d.group === 'router'; }).forEach(function (d) { walk(d, '', 'tree'); });
+    ['rules', 'guide', 'skill', 'agent'].forEach(function (g) {
+      s.rules.filter(function (d) { return d.group === g && !seen[d.path]; }).forEach(function (d) { walk(d, '', g === 'rules' ? 'orphan' : g); });
+    });
+    return rows;
   }
 
   function render() {
@@ -298,7 +328,15 @@
       }
       if (d.doc) h += '<div class="docname">' + esc(base(d.doc)) + '</div><div class="md" id="doc"></div>';
     } else if (it.kind === 'doc') {
-      h += '<div class="loc">' + esc(d.path) + '</div><div class="md" id="doc"></div>';
+      var all = (snap() || { rules: [] }).rules;
+      var back = all.filter(function (x) { return x.links.indexOf(d.path) >= 0; });
+      var chipFor = function (x) { return '<span class="chip doclink" data-doc="' + esc(x.path) + '">' + esc(x.title || x.name) + '</span>'; };
+      h += '<h2 class="title">' + esc(d.title || d.name) + '</h2><div class="sub"><span class="chip" style="color:' + (DOCCOLOR[d.group] || 'var(--dim)') + '">' + esc(GROUP[d.group] || d.group) + '</span>' +
+        (back.length ? '' : (d.group === 'router' ? '' : '<span class="chip" style="color:var(--yellow)">' + t('nothing links here', '연결하는 문서 없음') + '</span>')) + '</div>' +
+        '<div class="loc">' + esc(d.path) + '</div>' +
+        (back.length ? '<div class="rel"><span>' + t('Linked from', '여기를 연결한 문서') + '</span>' + back.map(chipFor).join('') + '</div>' : '') +
+        (d.links.length ? '<div class="rel"><span>' + t('Links to', '이 문서가 연결한 문서') + '</span>' + d.links.map(function (p) { var x = all.filter(function (y) { return y.path === p; })[0]; return x ? chipFor(x) : ''; }).join('') + '</div>' : '') +
+        '<div class="md" id="doc"></div>';
     } else if (it.kind === 'wt') {
       h += '<h2 class="title">' + esc(base(d.path)) + (d.current ? ' <span class="chip">' + t('this checkout', '현재 위치') + '</span>' : '') + '</h2><div class="loc">' + esc(d.path) + '</div>' +
         '<div class="kv"><div>branch</div><div>' + esc(d.branch || '-') + '</div><div>HEAD</div><div>' + esc(d.head) + '</div><div>' + t('changes', '변경') + '</div><div>' +
@@ -405,6 +443,8 @@
   el('newShell').addEventListener('click', function () { if (S.cur) { window.kitTerm.open(S.cur, S.cur, null); renderSide(); } });
   el('togglePanel').addEventListener('click', togglePanel);
   el('preview').addEventListener('click', function (e) {
+    var dl = e.target.closest('[data-doc]');
+    if (dl) { S.sel[S.cur + '|' + S.tab] = 'd:' + dl.getAttribute('data-doc'); renderList(); renderPreview(); var row = el('list').querySelector('.row.on'); if (row) row.scrollIntoView({ block: 'nearest' }); return; }
     var cl = e.target.closest('[data-claude]');
     if (cl) { window.kitTerm.open(S.cur, cl.getAttribute('data-claude'), 'claude', base(cl.getAttribute('data-claude'))); renderSide(); }
   });
