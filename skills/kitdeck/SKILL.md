@@ -5,7 +5,7 @@ description: Reads the current repo's devkit state through `kitdeck --json` — 
 
 # kitdeck
 
-kitdeck is a desktop workspace where people run Claude Code per repo with a devkit panel beside the terminal (you may be running inside it: `TERM_PROGRAM=kitdeck`). You read the panel's state as JSON from its CLI.
+kitdeck is a devkit panel for the Herdr terminal workspace: people run Claude Code in Herdr with the panel beside the terminal. You read the panel's state as JSON from its CLI.
 
 ## Read
 
@@ -14,7 +14,7 @@ kitdeck --json            # repo of the current directory (a worktree resolves t
 kitdeck --json -C <path>  # another repo
 ```
 
-If the command is missing, tell the user to install the CLI (README: `cargo install --path cli` from a clone of kitdeck) and stop; do not rebuild its logic by hand. The kitdeck desktop app shows the same state to people; you read the CLI's JSON.
+If the command is missing, tell the user to install it (README: `./install.sh` or `cargo install --path cli` from a clone of kitdeck) and stop; do not rebuild its logic by hand. The Herdr panel shows the same state to people; you read the CLI's JSON.
 
 ## Fields (schema `kitdeck/1`)
 

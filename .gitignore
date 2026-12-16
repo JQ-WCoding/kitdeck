@@ -1,5 +1,4 @@
 /target
 .DS_Store
-node_modules/
-/ui/vendor/
-/app/gen/
+herdr/mods/*/gpui-kit.d.ts
+herdr/mods/*/jsconfig.json

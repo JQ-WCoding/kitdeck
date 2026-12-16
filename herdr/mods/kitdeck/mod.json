@@ -1,0 +1,14 @@
+{
+  "place": "right",
+  "size": 440,
+  "palette": [
+    {
+      "title": "kitdeck: devkit 패널 열기/닫기",
+      "command": "mod.open",
+      "args": {
+        "name": "kitdeck"
+      },
+      "words": "kitdeck devkit panel 패널"
+    }
+  ]
+}

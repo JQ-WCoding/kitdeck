@@ -1,0 +1,487 @@
+// kitdeck's devkit panel inside Herdr: the repo of the focused terminal, its devkit setup, rules, skills,
+// analyses, worktrees and run-app services, with kitdeck's tabs, list and preview. The state comes from the
+// kitdeck CLI (`kitdeck --json`, `--plugin`, `--archive`); actions run in a popup window over the terminals.
+// With props.bar this mod is that popup's title bar instead.
+
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input, TextView, v_resizable, resizable_panel } from "gpui-base";
+import { exec, hc, readTextFile, focused, panes, run, openOverlay, closeOverlay, notify, theme, settings, home, props, window as win } from "herdr";
+import * as M from "./model.js";
+
+const KD = () => home() + "/.cargo/bin/kitdeck";
+const ICON = (n) => "mods/kitdeck/icons/" + n + ".svg";
+const FOLD_KEY = "kd.fold";
+
+function col(t, name) { return t[name] || name; }
+// a theme color with alpha (theme colors are #rrggbb)
+function alpha(c, a) { return /^#[0-9a-f]{6}$/i.test(c) ? c + Math.round(a * 255).toString(16).padStart(2, "0") : c; }
+function icon(n, size, color) { return svg(ICON(n)).size(size || 14).flex_none().text_color(color); }
+function stop(_e, cx) { cx.stop_propagation(); }
+// A failed shell run stays open so its output can be read (the window closes when its terminal ends).
+const keepOnFail = (cmd) => ["sh", "-c", cmd + '; c=$?; if [ $c -ne 0 ]; then printf "\\n[exit %s] FAIL - ✕ 로 닫으세요\\n" $c; exec sleep 86400; fi'];
+
+export default class Kitdeck extends View {
+  init(_props, cx) {
+    if (props()?.bar) return this.initBar(cx);
+    this.snap = null; this.err = null; this.plugin = undefined; this.cwd = null; this.loading = false;
+    this.tab = "overview"; this.sel = {}; this.stage = null; this.filter = ""; this.texts = {}; this.arm = null;
+    try { this.fold = JSON.parse(localStorage.getItem(FOLD_KEY) || "{}"); } catch (_e) { this.fold = {}; }
+    this.input = InputState.new({ placeholder: "찾기" });
+    this.input.on("change", (_e, cx) => { this.filter = this.input.value(); cx.notify(); });
+    this.loadPlugin(cx);
+    this.tick(cx, true);
+    cx.timer.every(1000, (cx) => this.tick(cx, false));
+  }
+
+  // ---------- data ----------
+  where() { const f = focused(); return f && f.cwd ? f.cwd : this.cwd; }
+  tick(cx, force) {
+    if (win()?.visible === false) return;
+    const cwd = this.where();
+    if (!cwd) return;
+    const moved = cwd !== this.cwd;
+    this.ticks = (this.ticks || 0) + 1;
+    if (force || moved || this.ticks % 4 === 0) this.load(cwd, cx);
+    if (this.ticks % 30 === 0 && M.devkitNeed(this.plugin)) this.loadPlugin(cx);
+    const it = this.current();
+    if (it && it.kind === "svc" && it.d.log && this.ticks % 3 === 0) this.loadText(it.d.log, cx, 300, true);
+  }
+  load(cwd, cx) {
+    if (this.loading) return;
+    this.loading = true;
+    cx.spawn(async (cx) => {
+      try {
+        const r = await exec(KD(), ["--json", "-C", cwd], { timeout: 30000 });
+        if (r.code === 0) { const s = JSON.parse(r.stdout); this.cwd = cwd; this.snap = s; this.err = null; }
+        else { this.cwd = cwd; this.err = (r.stderr || r.stdout).split("\n")[0]; }
+      } catch (e) { this.err = String(e); }
+      this.loading = false;
+      cx.notify();
+    });
+  }
+  loadPlugin(cx) {
+    cx.spawn(async (cx) => {
+      try { const r = await exec(KD(), ["--plugin"]); this.plugin = r.code === 0 ? JSON.parse(r.stdout) : null; } catch (_e) { this.plugin = null; }
+      cx.notify();
+    });
+  }
+  // file text for the preview; tail: last N lines; again: re-read even when cached
+  loadText(path, cx, tail, again) {
+    const have = this.texts[path];
+    if (have && (have.busy || !again)) return have.text;
+    this.texts[path] = { text: have ? have.text : null, busy: true };
+    cx.spawn(async (cx) => {
+      let text;
+      try { text = await readTextFile(path); } catch (e) { text = String(e); }
+      if (text == null) text = "(없음)";
+      if (tail) { const ls = text.split("\n"); text = ls.slice(-tail).join("\n"); }
+      this.texts[path] = { text, busy: false };
+      cx.notify();
+    });
+    return have ? have.text : null;
+  }
+  root() { return this.snap ? this.snap.repo.root : null; }
+  list() { return M.items(this.snap, this.plugin, this.tab, { fold: this.fold, filter: this.filter, stage: this.stage }); }
+  visible(its) { return its.filter((i) => !i.hidden && !this.fold["g|" + this.tab + "|" + i.group]); }
+  selKey() { return this.sel[this.root() + "|" + this.tab]; }
+  current() {
+    const its = this.list(), key = this.selKey();
+    let it = its.find((i) => i.key === key) || this.visible(its)[0] || null;
+    return it;
+  }
+  toggleFold(k) { if (this.fold[k]) delete this.fold[k]; else this.fold[k] = 1; localStorage.setItem(FOLD_KEY, JSON.stringify(this.fold)); }
+
+  // ---------- actions ----------
+  // An action runs in a popup window: Claude closes 3 s after its turn ends, a shell command when it succeeds.
+  popup(argv, label, mode, cx) {
+    const dir = this.root();
+    if (!dir) return;
+    cx.spawn(async (cx) => {
+      const r = await hc(["run", "--bg", "--json", "--no-parent", "--cwd", dir, "--", ...argv]);
+      let addr = null;
+      try { addr = JSON.parse(r.stdout).address; } catch (_e) { /* below */ }
+      if (!addr) { notify({ title: "실행 실패", body: r.stderr || r.stdout, level: "error" }); return; }
+      openOverlay({
+        kind: "window", key: "kitdeck-run", width: 0.62, height: 0.6,
+        layout: { type: "column", children: [
+          { type: "block", size: { px: 34 }, content: { mod: "kitdeck", props: { bar: addr, label, mode } } },
+          { type: "block", content: { terminal: addr } },
+        ] },
+      });
+    });
+  }
+  act(cmd, cx) { this.popup(["claude", cmd], cmd, "idle", cx); }
+  devkit(need, cx) {
+    this.popup(keepOnFail(M.DEVKIT_CMD[need].join(" && ")), "devkit " + (need === "install" ? "설치" : "업데이트"), "exit", cx);
+    notify({ title: "devkit", body: "설치가 끝나면 열린 Claude 세션을 다시 시작하세요", level: "info" });
+  }
+  // Types a command into this repo's Claude session without Enter (bracketed paste through the clipboard).
+  typeIntoClaude(text, cx) {
+    const root = this.root();
+    const ps = panes().filter((p) => p.terminal && /claude/i.test(p.app || "") && p.cwd && root && p.cwd.indexOf(root) === 0);
+    const p = ps.find((x) => x.focused) || ps[0];
+    if (!p) {
+      run("tab.new", { folder: root, argv: ["claude"] });
+      notify({ title: "Claude 세션을 열었습니다", body: "Claude가 뜨면 버튼을 한 번 더 누르세요", level: "info" });
+      return;
+    }
+    cx.spawn(async () => {
+      const old = await exec("pbpaste", []);
+      await exec("sh", ["-c", 'printf %s "$1" | pbcopy', "sh", text]);
+      run("pane.focus", { pane: p.pane });
+      run("terminal.paste");
+      exec("sh", ["-c", 'sleep 1.5; printf %s "$1" | pbcopy', "sh", old.stdout]);
+    });
+  }
+  archive(ids, cx) {
+    const root = this.root();
+    cx.spawn(async (cx) => {
+      const args = ["-C", root]; ids.forEach((id) => args.push("--archive", id));
+      const r = await exec(KD(), args);
+      notify({ title: r.code === 0 ? "보관함으로 옮김: " + ids.length : "보관 실패", body: r.code === 0 ? ".devkit/archive" : r.stderr, level: r.code === 0 ? "success" : "error" });
+      this.load(this.cwd, cx);
+    });
+  }
+  armOr(id, fn, cx) {
+    if (this.arm !== id) { this.arm = id; cx.timer.after(4000, (cx) => { if (this.arm === id) { this.arm = null; cx.notify(); } }); cx.notify(); return; }
+    this.arm = null; fn();
+  }
+  oldDone() { const cut = Date.now() / 1000 - 14 * 86400; return (this.snap ? this.snap.tasks : []).filter((x) => x.stage === "done" && x.updated < cut); }
+
+  // ---------- small parts ----------
+  pill(t, label, c) { const cc = col(t, c); return div().px(6).h(18).flex().items_center().rounded(4).text_size(11).text_color(cc).bg(alpha(cc, 0.16)).child(String(label ?? "")); }
+  verdict(t, v) { return v ? this.pill(t, v === "PARTIAL" ? "PART" : v, M.VERD[v] || "dim") : div(); }
+  chip(t, a, b, c) {
+    return h_flex().gap(4).px(8).h(22).items_center().rounded(11).border_1().border_color(t.border).text_size(12).text_color(c ? col(t, c) : t.muted)
+      .child(a).when(b != null, (e) => e.child(div().text_color(t.foreground).font_semibold().child(String(b))));
+  }
+  button(t, id, label, onClick, kind) {
+    const primary = kind === "primary", warn = kind === "warn";
+    return h_flex().id(id).h(28).px(10).gap(6).items_center().rounded(6).border_1()
+      .border_color(primary ? t.accent : warn ? alpha(col(t, "ansi3"), 0.5) : t.input).bg(primary ? t.accent : t.raised)
+      .text_color(primary ? t.accent_foreground : warn ? col(t, "ansi3") : t.foreground).text_size(12)
+      .cursor_pointer().hover((s) => s.opacity(0.88)).on_mouse_down("left", stop).on_click((e, cx) => onClick(e, cx)).child(label);
+  }
+  dot(t, c) { return div().size(8).flex_none().rounded_full().bg(col(t, c)); }
+  lines(t, a, b) {
+    return v_flex().flex_1().min_w(0).gap(1)
+      .child(div().truncate().text_size(13).text_color(t.foreground).child(a == null ? "—" : String(a)))
+      .when(b != null && b !== "", (e) => e.child(div().truncate().text_size(12).text_color(t.muted).child(String(b))));
+  }
+
+  // ---------- header, tabs, tools ----------
+  renderTop(t) {
+    const s = this.snap, root = this.root() || this.cwd || "";
+    const top = v_flex().gap(6).px(14).pt(12).pb(10).border_b_1().border_color(t.border)
+      .child(h_flex().items_baseline().gap(6).child(div().text_size(18).text_color(t.dim).child("devkit /")).child(div().flex_1().min_w(0).text_size(18).font_semibold().text_color(t.foreground).truncate().child(root ? M.base(root) : "—"))
+        .child(h_flex().id("kd-fold").self_center().size(26).flex_none().items_center().justify_center().rounded(6).text_color(t.dim)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("패널 접기 (⌥⌘B)")
+          .on_click(() => run("layout.hide", { id: "kitdeck-card" })).child(icon("panel-right", 15, t.dim))))
+      .child(div().text_size(12).text_color(t.dim).font_family(settings().font_family ?? "Menlo").truncate().child(root || "터미널을 하나 선택하세요"));
+    if (s) {
+      const up = s.services.filter((v) => v.up).length;
+      top.child(h_flex().flex_wrap().gap(6)
+        .when(!!s.repo.branch, (e) => e.child(this.chip(t, icon("git-branch", 12, t.muted), s.repo.branch)))
+        .child(this.chip(t, "세팅", s.setup.filter((c) => c.ok).length + "/" + s.setup.length))
+        .child(this.chip(t, "분석", s.tasks.length))
+        .child(this.chip(t, "worktree", s.worktrees.length))
+        .when(s.services.length > 0, (e) => e.child(this.chip(t, "실행 중", up + "/" + s.services.length)))
+        .when(!s.repo.devkit, (e) => e.child(this.chip(t, ".devkit 없음", null, "ansi3"))));
+    }
+    if (this.err) top.child(div().text_size(12).text_color(col(t, "ansi1")).child(this.err));
+    return top;
+  }
+  renderTabs(t) {
+    const s = this.snap, P = this.plugin;
+    const n = s ? {
+      overview: M.items(s, P, "overview", { fold: this.fold }).filter((i) => i.group === "ov_look").length || "",
+      rules: s.rules.filter((d) => d.group !== "skill").length,
+      skills: (P ? P.skills.length - M.HIDDEN_SKILLS.length : 0) + s.rules.filter((d) => d.group === "skill").length,
+      tasks: s.tasks.length, run: s.worktrees.length + s.services.length,
+      setup: s.setup.filter((c) => c.ok).length + "/" + s.setup.length,
+    } : {};
+    return h_flex().mx(12).mt(10).p(3).gap(2).rounded(8).bg(t.raised).children(M.TABS.map(([id, label, ic]) => {
+      const on = this.tab === id;
+      return h_flex().id("tab-" + id).flex_1().h(30).gap(4).items_center().justify_center().rounded(6).cursor_pointer()
+        .when(on, (e) => e.bg(t.selected)).hover((st) => st.bg(t.hover))
+        .on_click((_e, cx) => { this.tab = id; cx.notify(); })
+        .child(icon(ic, 14, on ? t.accent : t.muted))
+        .when(n[id] !== "" && n[id] != null, (e) => e.child(div().text_size(11).text_color(t.dim).child(String(n[id]))));
+    }));
+  }
+  renderTools(t) {
+    const s = this.snap, box = v_flex().gap(8).px(12).pt(10).pb(8);
+    box.child(div().id("kd-q").h(30).px(10).flex().items_center().rounded(6).border_1().border_color(t.border).bg(t.surface).cursor_text()
+      .on_mouse_down("left", stop).child(Input.new(this.input).h_full().w_full().text_size(12).text_color(t.foreground)));
+    if (!s) return box;
+    if (this.tab === "tasks") {
+      const f = h_flex().flex_wrap().gap(4);
+      const stageBtn = (st, label, c) => h_flex().id("st-" + (st || "all")).h(22).px(8).items_center().rounded(11).text_size(11).cursor_pointer()
+        .bg(this.stage === st ? t.selected : t.surface).text_color(this.stage === st ? t.foreground : col(t, c))
+        .on_click((_e, cx) => { this.stage = st; cx.notify(); }).child(label);
+      f.child(stageBtn(null, "전체 " + s.tasks.length, "muted"));
+      M.STAGES.forEach((st) => { const k = s.tasks.filter((x) => x.stage === st).length; if (k) f.child(stageBtn(st, M.STAGE[st][0] + " " + k, M.STAGE[st][1])); });
+      box.child(f);
+      const old = this.oldDone();
+      if (old.length) box.child(h_flex().child(this.button(t, "kd-arch-old", this.arm === "old" ? "한 번 더 누르면 보관: " + old.length : "끝난 작업 정리 (14일+) " + old.length,
+        (_e, cx) => this.armOr("old", () => this.archive(old.map((x) => x.id), cx), cx), "warn")));
+    } else if (this.tab === "setup") {
+      const need = M.devkitNeed(this.plugin);
+      if (need && this.plugin !== undefined) box.child(h_flex().child(this.button(t, "kd-devkit", h_flex().gap(6).items_center().child(icon("download", 13, t.accent_foreground)).child(need === "install" ? "devkit 설치" : "devkit 업데이트"), (_e, cx) => this.devkit(need, cx), "primary")));
+      else box.child(h_flex().child(this.button(t, "kd-setup", h_flex().gap(6).items_center().child(icon("settings", 13, t.foreground)).child(s.setup.every((c) => c.ok) ? "세팅 다시 보기" : "빠진 세팅 채우기"), (_e, cx) => this.act("/devkit:setup", cx))));
+    } else if (this.tab === "run") {
+      const up = s.services.some((v) => v.up);
+      box.child(h_flex().child(this.button(t, "kd-run", h_flex().gap(6).items_center().child(icon(up ? "x" : "play", 13, t.foreground)).child(up ? "앱 멈추기" : "앱 띄우기"), (_e, cx) => this.act(up ? "/devkit:run-app down" : "/devkit:run-app up", cx))));
+    } else if (this.tab === "rules") {
+      box.child(h_flex().gap(8).items_center().text_size(11).text_color(t.dim)
+        .child(this.pill(t, "항상", "accent")).child("시작 때 읽힘")
+        .child(this.pill(t, "필요 시", "ansi6")).child("필요할 때")
+        .child(this.pill(t, "연결 없음", "ansi3")).child("안 읽힐 수 있음"));
+    }
+    return box;
+  }
+
+  // ---------- list ----------
+  rowBody(t, it) {
+    const d = it.d;
+    if (it.kind === "ov") {
+      const side = h_flex().gap(6).items_center().flex_none();
+      if (Array.isArray(it.side)) side.child(div().text_size(12).text_color(col(t, it.side[1])).child(it.side[0]));
+      else if (it.side && it.side.pill) side.child(this.pill(t, it.side.pill[0], it.side.pill[1]));
+      else if (it.side && it.side.age) side.child(this.verdict(t, it.side.verdict)).child(div().text_size(11).text_color(t.dim).child(it.side.age));
+      side.child(h_flex().id("jump-" + it.key).cursor_pointer().on_click((_e, cx) => { this.sel[this.root() + "|" + it.tab] = it.target.key; if (it.tab === "tasks") this.stage = null; this.tab = it.tab; cx.stop_propagation(); cx.notify(); })
+        .child(icon("chevron-right", 14, t.dim)));
+      return [this.dot(t, it.dot), this.lines(t, it.t1, it.t2), side];
+    }
+    if (it.kind === "task") {
+      const p = M.stagePill(d.stage, d);
+      return [this.pill(t, p[0], p[1]), this.lines(t, d.id, d.title || "—"),
+        h_flex().gap(6).items_center().flex_none().child(this.verdict(t, d.verdict))
+          .when(!!d.open_questions, (e) => e.child(div().text_size(11).text_color(col(t, "ansi3")).child("?" + d.open_questions)))
+          .when(!!d.edited_after_approval, (e) => e.child(div().text_size(11).text_color(col(t, "ansi5")).child("✎")))
+          .child(div().text_size(11).text_color(t.dim).child(M.age(d.updated)))];
+    }
+    if (it.kind === "doc") {
+      const r = it.r, folded = !!this.fold["d|" + d.path];
+      const mode = { always: ["항상", "accent"], demand: ["필요 시", "ansi6"], none: ["연결 없음", "ansi3"] }[r.mode];
+      const title = h_flex().gap(6).items_center().min_w(0)
+        .when(r.kids && !this.filter, (e) => e.child(h_flex().id("fold-" + d.path).cursor_pointer().on_click((_e, cx) => { this.toggleFold("d|" + d.path); cx.stop_propagation(); cx.notify(); })
+          .child(icon(folded ? "chevron-right" : "chevron-down", 12, t.dim))))
+        .child(div().truncate().text_size(13).text_color(t.foreground).child(d.title || d.name))
+        .when(!!mode, (e) => e.child(this.pill(t, mode[0], mode[1])))
+        .when(d.group === "agent", (e) => e.child(div().text_size(11).text_color(t.dim).child("에이전트")))
+        .when(folded, (e) => e.child(div().text_size(11).text_color(t.dim).child("+" + r.desc)));
+      const rel = d.path.indexOf(this.root() || "\0") === 0 ? d.path.slice(this.root().length + 1) : d.path;
+      return [div().w(r.depth * 14).flex_none(), this.dot(t, M.DOCCOLOR[d.group] || "dim"),
+        v_flex().flex_1().min_w(0).gap(1).child(title).child(div().truncate().text_size(11).text_color(t.dim).child(rel + (d.summary ? " · " + d.summary : ""))),
+        div().flex_none().text_size(11).text_color(t.dim).child(d.links.length ? d.links.length + " →" : "")];
+    }
+    if (it.kind === "skill") {
+      return [icon(it.proj ? "file-text" : "wand-sparkles", 14, t.muted),
+        v_flex().flex_1().min_w(0).gap(1)
+          .child(h_flex().gap(6).child(div().text_size(13).text_color(t.foreground).font_family(settings().font_family ?? "Menlo").child(it.cmd))
+            .when(!!d.user_only, (e) => e.child(this.pill(t, "직접 실행", "ansi3"))))
+          .child(div().truncate().text_size(12).text_color(t.muted).child(d.description || ""))];
+    }
+    if (it.kind === "wt") {
+      const ch = d.changes == null ? ["폴더 없음", "ansi1"] : d.changes ? ["±" + d.changes, "ansi3"] : ["✓", "ansi2"];
+      return [this.dot(t, d.current ? "ansi5" : "border"), this.lines(t, M.base(d.path), (d.branch || "") + " · " + d.head), div().text_size(12).text_color(col(t, ch[1])).child(ch[0])];
+    }
+    if (it.kind === "svc") {
+      return [this.dot(t, d.up ? "ansi2" : "dim"), this.lines(t, d.instance + "/" + d.name, d.up ? "실행 중" : "멈춤"), div().text_size(12).text_color(t.dim).child(d.port ? ":" + d.port : "")];
+    }
+    if (it.kind === "chk") {
+      return [div().w(14).text_color(col(t, d.ok ? "ansi2" : "dim")).child(d.ok ? "✓" : "○"), div().flex_1().truncate().text_size(13).text_color(t.foreground).child((M.CHECK[d.id] || [d.id])[0]),
+        div().flex_none().text_size(11).text_color(t.dim).child(d.detail || "")];
+    }
+    if (it.kind === "run") return [this.dot(t, "dim"), div().flex_1().text_size(13).text_color(t.foreground).child(d.kind), h_flex().gap(6).child(this.verdict(t, d.verdict)).child(div().text_size(11).text_color(t.dim).child(M.when(d.finished_at)))];
+    return [];
+  }
+  renderList(t, its, cur) {
+    const out = [], counts = {};
+    its.forEach((i) => { counts[i.group] = (counts[i.group] || 0) + 1; });
+    let group = null, prevRow = false;
+    const rule = "#ffffff14"; // a faint line between rows
+    its.forEach((i) => {
+      if (i.group && i.group !== group) {
+        group = i.group;
+        const fk = "g|" + this.tab + "|" + group, closed = !!this.fold[fk];
+        out.push(h_flex().id("grp-" + fk).gap(6).px(10).pt(10).pb(4).items_center().cursor_pointer()
+          .on_click((_e, cx) => { this.toggleFold(fk); cx.notify(); })
+          .child(icon(closed ? "chevron-right" : "chevron-down", 12, t.dim))
+          .child(div().text_size(12).text_color(t.dim).child(M.GROUP[group] || group))
+          .child(div().text_size(11).text_color(t.dim).opacity(0.7).child(String(counts[group]))));
+        prevRow = false;
+      }
+      if (i.hidden || this.fold["g|" + this.tab + "|" + i.group]) return;
+      const on = cur && cur.key === i.key;
+      const lined = prevRow;
+      prevRow = true;
+      out.push(h_flex().id("row-" + i.key).relative().gap(10).px(10).py(7).items_center().rounded(6).cursor_pointer()
+        .when(on, (e) => e.bg(t.selected)).hover((s) => s.bg(t.hover))
+        .when(lined, (e) => e.child(div().absolute().top(0).left(10).right(10).h(1).bg(rule)))
+        .on_click((_e, cx) => { this.sel[this.root() + "|" + this.tab] = i.key; cx.notify(); })
+        .children(this.rowBody(t, i).filter(Boolean)));
+    });
+    if (!its.length) {
+      const hint = this.filter ? "찾는 항목이 없습니다." : !this.snap ? "…" :
+        this.tab === "tasks" ? "분석 기록이 없습니다. /devkit:analyze 를 실행할 때마다 여기 쌓입니다." :
+        this.tab === "overview" ? "보고할 것이 없습니다. 변경·실행 중인 것·확인할 것 모두 없음." :
+        this.tab === "rules" ? "CLAUDE.md 나 docs/rules 가 없습니다. /devkit:setup 으로 만듭니다." : "항목이 없습니다.";
+      out.push(div().p(14).text_size(12).text_color(t.dim).child(hint));
+    }
+    return v_flex().id("kd-list").size_full().px(6).pb(8).overflow_y_scrollbar().children(out);
+  }
+
+  // ---------- preview ----------
+  md(t, key, text) {
+    if (text == null) return div().text_size(12).text_color(t.dim).child("…");
+    return TextView.markdown("kd-md-" + key, text.replace(/^---\n[\s\S]*?\n---\n/, "")).text_size(13).text_color(t.foreground);
+  }
+  mono(t, text) {
+    return div().p(10).rounded(6).bg(t.surface).text_size(11).text_color(t.muted).font_family(settings().font_family ?? "Menlo").child(text == null ? "…" : text || "(비어 있음)");
+  }
+  kv(t, pairs) {
+    return v_flex().gap(4).children(pairs.map(([k, v]) => h_flex().gap(12).child(div().w(80).flex_none().text_size(12).text_color(t.muted).child(k)).child(div().flex_1().text_size(12).text_color(t.foreground).child(String(v == null ? "-" : v)))));
+  }
+  renderPreview(t, it, cx) {
+    if (it && it.kind === "ov") it = it.target;
+    const box = v_flex().id("kd-prev").size_full().p(14).gap(10).overflow_y_scrollbar();
+    if (!it) return box;
+    const d = it.d;
+    const title = (s) => div().text_size(16).font_semibold().text_color(t.foreground).child(s);
+    const loc = (s) => div().text_size(11).text_color(t.dim).font_family(settings().font_family ?? "Menlo").child(s);
+    if (it.kind === "task") {
+      const p = M.stagePill(d.stage, d);
+      box.child(title(d.title || d.id))
+        .child(h_flex().flex_wrap().gap(6).child(this.pill(t, p[0], p[1])).child(this.verdict(t, d.verdict))
+          .when(!!d.approved, (e) => e.child(this.chip(t, "승인본 있음")))
+          .when(!!d.edited_after_approval, (e) => e.child(this.chip(t, "✎ 승인 후 수정됨", null, "ansi5")))
+          .when(!!d.open_questions, (e) => e.child(this.chip(t, "확인 필요 " + d.open_questions, null, "ansi3")))
+          .child(this.chip(t, M.age(d.updated))))
+        .child(loc(d.path))
+        .child(h_flex().gap(2).children(M.flow(d).map(([label, skill, state], i) => {
+          const c = col(t, M.FLOWCOLOR[state] || "dim"), on = state !== "no" && state !== "na";
+          return v_flex().id("fs-" + i).flex_1().min_w(0).gap(2).child(div().h(3).rounded(2).bg(on ? c : t.border))
+            .child(div().truncate().text_size(11).text_color(on ? t.foreground : t.dim).child(label))
+            .child(div().truncate().text_size(10).text_color(t.dim).child(skill))
+            .child(div().text_size(10).text_color(c).child(M.flowWord(state, d)));
+        })))
+        .when(!!(d.remaining && d.remaining.length), (e) => e.child(v_flex().gap(2).p(8).rounded(6).bg(t.surface).child(div().text_size(11).text_color(t.dim).child("남은 확인"))
+          .children(d.remaining.map((r) => div().text_size(12).text_color(t.foreground).child(r.name + "  " + r.result + (r.detail ? " — " + r.detail : ""))))))
+        .when(d.stage === "verified" && !!d.stale, (e) => e.child(div().p(8).rounded(6).bg(t.surface).text_size(12).text_color(col(t, "ansi3")).child("마지막 검증 뒤에 새 기록이 있습니다. devkit:verifier 를 다시 돌리면 정리됩니다.")))
+        .child(h_flex().gap(8).items_center().child(this.button(t, "kd-arch-" + d.id, h_flex().gap(6).items_center().child(icon("folder-plus", 13, col(t, "ansi3"))).child(this.arm === d.id ? "한 번 더 누르면 보관" : "보관"),
+          (_e, cx) => this.armOr(d.id, () => this.archive([d.id], cx), cx), "warn")).child(div().text_size(11).text_color(t.dim).child(".devkit/archive 로 옮김")));
+      if (d.runs.length) box.child(v_flex().gap(4).children(d.runs.map((r, i) => h_flex().id("run-" + i).gap(8).items_start()
+        .child(div().w(70).flex_none().text_size(12).text_color(t.foreground).child(r.kind))
+        .child(div().w(44).flex_none().child(this.verdict(t, r.verdict) || ""))
+        .child(v_flex().w(120).flex_none().child(div().truncate().text_size(11).text_color(t.dim).child((r.branch || "") + " " + (r.commit || ""))).child(div().text_size(11).text_color(t.dim).child(M.when(r.finished_at))))
+        .child(div().flex_1().min_w(0).text_size(12).text_color(t.muted).child((r.by === "user" ? "👤 " : "") + (r.summary || "") + (r.known ? "" : " (devkit 기록 아님)"))))));
+      if (d.doc) box.child(div().text_size(11).text_color(t.dim).child(M.base(d.doc))).child(this.md(t, it.key, this.loadText(d.doc, cx)));
+    } else if (it.kind === "doc") {
+      const all = this.snap.rules;
+      const back = all.filter((x) => x.links.indexOf(d.path) >= 0 || (x.imports || []).indexOf(d.path) >= 0);
+      const chipFor = (x) => h_flex().id("dl-" + x.path).cursor_pointer().on_click((_e, cx) => { this.sel[this.root() + "|rules"] = "d:" + x.path; this.tab = "rules"; cx.notify(); }).child(this.chip(t, x.title || x.name));
+      const rel = (label, list) => list.length ? v_flex().gap(4).child(div().text_size(11).text_color(t.dim).child(label)).child(h_flex().flex_wrap().gap(4).children(list.map(chipFor))) : null;
+      const byPath = (ps) => ps.map((p) => all.find((y) => y.path === p)).filter(Boolean);
+      box.child(title(d.title || d.name))
+        .child(h_flex().gap(6).child(this.chip(t, M.GROUP[d.group] || d.group, null, M.DOCCOLOR[d.group] || "dim"))
+          .when(!back.length && d.group !== "router", (e) => e.child(this.chip(t, "연결하는 문서 없음", null, "ansi3"))))
+        .child(loc(d.path));
+      [rel("여기를 연결한 문서", back), rel("@ 가져오기 (함께 읽힘)", byPath(d.imports || [])), rel("링크 (필요할 때 열림)", byPath(d.links))].forEach((x) => { if (x) box.child(x); });
+      box.child(this.md(t, it.key, this.loadText(d.path, cx)));
+    } else if (it.kind === "wt") {
+      box.child(h_flex().gap(8).items_center().child(title(M.base(d.path))).when(!!d.current, (e) => e.child(this.chip(t, "현재 위치"))))
+        .child(loc(d.path))
+        .child(this.kv(t, [["branch", d.branch || "-"], ["HEAD", d.head], ["변경", d.changes == null ? "폴더 없음 (git worktree prune)" : d.changes]]))
+        .when(d.changes != null, (e) => e.child(h_flex().child(this.button(t, "kd-wt-claude", h_flex().gap(6).items_center().child(icon("sparkles", 13, t.accent_foreground)).child("이 worktree에서 Claude 시작"),
+          () => run("tab.new", { folder: d.path, argv: ["claude"] }), "primary"))));
+    } else if (it.kind === "svc") {
+      box.child(title(d.instance + "/" + d.name)).child(h_flex().child(this.chip(t, d.up ? "실행 중" : "멈춤", null, d.up ? "ansi2" : "dim")))
+        .child(this.kv(t, [["mode", d.mode], ["port", d.port], ["pid", d.pid], ["open", d.open], ["commit", d.commit], ["시작", d.started_at]]));
+      if (d.log) box.child(loc(d.log)).child(this.mono(t, this.loadText(d.log, cx, 300)));
+    } else if (it.kind === "skill") {
+      box.child(div().text_size(16).font_semibold().text_color(t.foreground).font_family(settings().font_family ?? "Menlo").child(it.cmd))
+        .child(h_flex().gap(6).child(this.chip(t, it.proj ? "프로젝트 스킬" : "devkit " + (this.plugin ? this.plugin.version : "")))
+          .when(!!d.user_only, (e) => e.child(this.chip(t, "직접 호출할 때만", null, "ansi3"))))
+        .child(div().text_size(13).text_color(t.muted).child(d.description || ""))
+        .child(h_flex().gap(10).items_center().p(10).rounded(8).bg(t.surface)
+          .child(this.button(t, "kd-type", h_flex().gap(6).items_center().child(icon("play", 13, t.accent_foreground)).child("Claude에 입력"), (_e, cx) => this.typeIntoClaude(it.cmd + " ", cx), "primary"))
+          .child(v_flex().flex_1().min_w(0).gap(2)
+            .when(!!d.hint, (e) => e.child(div().truncate().text_size(11).text_color(t.foreground).font_family(settings().font_family ?? "Menlo").child(it.cmd + " " + d.hint)))
+            .child(div().text_size(11).text_color(t.dim).child("인자를 붙이고 Enter는 직접 누릅니다."))))
+        .child(loc(d.path || ""))
+        .when(!!d.path, (e) => e.child(this.md(t, it.key, this.loadText(d.path, cx))));
+    } else if (it.kind === "chk") {
+      const c = M.CHECK[d.id] || [d.id, ""];
+      box.child(title(c[0])).child(h_flex().gap(6).child(this.chip(t, d.ok ? "있음" : "없음", null, d.ok ? "ansi2" : "dim")).when(!!d.detail, (e) => e.child(this.chip(t, d.detail))))
+        .when(!!d.path, (e) => e.child(loc(d.path)))
+        .child(div().p(10).rounded(6).bg(t.surface).text_size(12).text_color(t.muted).child((d.ok ? "이 항목을 만드는 곳" : "세팅하려면") + " → " + c[1]));
+    } else if (it.kind === "run") {
+      box.child(h_flex().gap(8).items_center().child(title(d.kind)).child(this.verdict(t, d.verdict))).child(loc(d.path)).child(this.mono(t, this.loadText(d.path, cx)));
+    }
+    return box;
+  }
+
+  render(cx) {
+    if (props()?.bar) return this.renderBar(cx);
+    const t = theme();
+    const its = this.list(), cur = this.current();
+    return v_flex().id("kitdeck").relative().size_full().min_h(0).text_color(t.foreground)
+      .child(this.renderTop(t))
+      .child(this.renderTabs(t))
+      .child(this.renderTools(t))
+      .child(v_resizable("kitdeck-split").flex_1().min_h(0).border_t_1().border_color(t.border)
+        .child(resizable_panel().size(360).child(this.renderList(t, its, cur)))
+        .child(resizable_panel().child(div().size_full().border_t_1().border_color(t.border).child(this.renderPreview(t, cur, cx)))))
+      // A grip on the left edge says the panel's width can be dragged (the boundary is just left of it).
+      .child(div().absolute().left(3).top("50%").mt(-20).w(4).h(40).rounded(2).bg(t.border));
+  }
+
+  // ---------- popup title bar ----------
+  initBar(cx) {
+    this.state = "시작 중"; this.sawWork = false; this.doneAt = null; this.closing = false;
+    cx.timer.every(700, (cx) => this.barTick(cx));
+  }
+  barTick(cx) {
+    if (this.closing) return;
+    const { bar, mode } = props();
+    cx.spawn(async (cx) => {
+      const r = await hc(["get", bar, "--json"]);
+      let g = null;
+      try { g = JSON.parse(r.stdout); } catch (_e) { return; }
+      if (g.state === "finished") { this.state = "종료 " + g.exit_code; cx.notify(); return; }
+      const st = g.status || "running";
+      if (mode === "idle") {
+        if (st === "working") { this.sawWork = true; this.doneAt = null; }
+        else if (st === "blocked") this.doneAt = null;
+        else if (this.sawWork && (st === "idle" || st === "done") && !this.doneAt) this.doneAt = Date.now();
+        if (this.doneAt && Date.now() - this.doneAt >= 3000) return this.finish(true);
+      }
+      this.state = ({ working: "작업 중", blocked: "입력 대기", idle: "대기", done: "끝남", running: "실행 중" }[st] || st) + (this.doneAt ? " · 3초 뒤 닫힘" : "");
+      cx.notify();
+    });
+  }
+  finish(ok) {
+    const { bar, label, overlay } = props();
+    this.closing = true;
+    run("terminal.kill", { terminal: bar });
+    closeOverlay(overlay);
+    if (ok) notify({ title: "완료", body: label, level: "success" });
+  }
+  keep() {
+    const { bar, overlay } = props();
+    this.closing = true;
+    run("terminal.keep", { terminal: bar });
+    closeOverlay(overlay);
+  }
+  renderBar(_cx) {
+    const t = theme(), p = props();
+    return h_flex().id("kd-bar").size_full().px(10).gap(8).items_center().bg(t.chrome).border_b_1().border_color(t.border).text_size(12)
+      .child(icon(p.mode === "idle" ? "sparkles" : "terminal", 13, t.muted))
+      .child(div().flex_1().truncate().text_color(t.foreground).child(p.label))
+      .child(div().text_color(t.dim).child(this.state))
+      .child(this.button(t, "kd-keep", "탭으로 옮기기", () => this.keep()))
+      .child(this.button(t, "kd-x", "✕", () => this.finish(false)));
+  }
+}

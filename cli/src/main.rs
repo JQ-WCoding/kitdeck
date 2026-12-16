@@ -3,9 +3,13 @@ use std::path::PathBuf;
 const HELP: &str = "kitdeck - print a repo's devkit state as JSON (schema kitdeck/1)
 
 Usage: kitdeck [--json] [-C <path>]
+       kitdeck --plugin
+       kitdeck -C <repo> --archive <task id>...
 
   -C, --path <path>  repo to read (default: the current directory; a worktree resolves to its main checkout)
       --json         accepted for clarity; JSON is the only output
+      --plugin       the installed devkit plugin (version, skills) as JSON, or null
+      --archive <id> move .devkit/work/<id> to .devkit/archive/<id> (repeatable); prints how many moved
   -h, --help         this help
   -V, --version      version
 
@@ -14,10 +18,17 @@ The desktop app (kitdeck.app / kitdeck.exe) shows the same state with a project 
 
 fn main() {
     let mut path: Option<PathBuf> = None;
+    let mut plugin = false;
+    let mut archive: Vec<String> = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--json" => {}
+            "--plugin" => plugin = true,
+            "--archive" => match args.next() {
+                Some(id) => archive.push(id),
+                None => fail("--archive needs a task id"),
+            },
             "-C" | "--path" => match args.next() {
                 Some(p) => path = Some(PathBuf::from(p)),
                 None => fail("-C needs a path"),
@@ -33,6 +44,14 @@ fn main() {
             other => fail(&format!("unknown argument {other}")),
         }
     }
+    if plugin {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&kitdeck_core::devkit_plugin())
+                .expect("plugin serializes")
+        );
+        return;
+    }
     let start = match path {
         Some(p) => p,
         None => std::env::current_dir()
@@ -40,6 +59,17 @@ fn main() {
     };
     if !start.is_dir() {
         fail(&format!("not a directory: {}", start.display()));
+    }
+    if !archive.is_empty() {
+        let root = kitdeck_core::Scanner::new(&start).scan(false).repo.root;
+        for id in &archive {
+            if let Err(e) = kitdeck_core::archive_task(std::path::Path::new(&root), id) {
+                eprintln!("kitdeck: {e}");
+                std::process::exit(1);
+            }
+        }
+        println!("{}", archive.len());
+        return;
     }
     let snap = kitdeck_core::Scanner::new(&start).scan(true);
     println!(
