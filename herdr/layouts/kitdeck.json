@@ -266,27 +266,51 @@
                 "width": 1,
                 "color": "border"
               },
-              "radius": 11
+              "radius": 11,
+              "padding": 3
             },
             {
-              "id": "agents",
-              "type": "block",
+              "id": "agents-card",
+              "type": "column",
               "size": {
                 "weight": 1
               },
               "min": 90,
-              "content": {
-                "mod": "kitdeck-side",
-                "props": {
-                  "part": "agents"
-                }
-              },
               "background": "canvas",
               "border": {
                 "width": 1,
                 "color": "border"
               },
-              "radius": 11
+              "radius": 11,
+              "padding": 3,
+              "children": [
+                {
+                  "id": "agents",
+                  "type": "block",
+                  "size": {
+                    "weight": 1
+                  },
+                  "content": {
+                    "mod": "kitdeck-side",
+                    "props": {
+                      "part": "agents"
+                    }
+                  }
+                },
+                {
+                  "id": "sidebar-footer",
+                  "type": "block",
+                  "size": {
+                    "px": 30
+                  },
+                  "content": {
+                    "mod": "kitdeck-side",
+                    "props": {
+                      "part": "foot"
+                    }
+                  }
+                }
+              ]
             }
           ],
           "gap": 8,
@@ -297,17 +321,12 @@
           "resizable": true
         },
         {
-          "id": "sidebar-footer",
-          "type": "block",
+          "id": "sidebar-bottom",
+          "type": "row",
           "size": {
-            "px": 32
+            "px": 8
           },
-          "content": {
-            "mod": "kitdeck-side",
-            "props": {
-              "part": "foot"
-            }
-          }
+          "children": []
         }
       ]
     },
