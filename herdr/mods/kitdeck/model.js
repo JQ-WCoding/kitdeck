@@ -17,13 +17,13 @@ export const CHECK = {
   devkit_update: ["devkit 플러그인 " + MIN_DEVKIT + "+", DEVKIT_CMD.update.join("; ")],
   router: ["라우터 문서", "/devkit:setup"],
   rules: ["규칙 (docs/rules)", "/devkit:setup"],
-  checks: ["린트·테스트 명령", "/devkit:check 첫 실행 때 한 번 확인받아 .devkit/checks.md 에 적습니다"],
-  runtime: ["앱 실행 설정", "/devkit:run-app"],
-  guard: ["가드 허용 목록", "devkit 가드 훅이 .devkit/guard.json 을 읽습니다"],
-  peer_review: ["동료 리뷰 설정", "/devkit:peer-review"],
-  screen_profile: ["화면 개발 프로필", "/devkit:develop-screen"],
-  project_skills: ["프로젝트 스킬 / 에이전트", "/devkit:suggest-skills"],
-  devkit_excluded: [".devkit Git 제외", ".git/info/exclude 에 .devkit/ 추가 (record_run.py 가 첫 기록 때 해 줍니다)"],
+  checks: ["린트·테스트 명령", "/devkit:check 첫 실행 때 한 번 확인받아 .devkit/checks.md 에 적습니다. 규칙 문서에 명령이 있으면 필요 없습니다"],
+  runtime: ["앱 실행 설정", "/devkit:run-app 첫 실행 때 만듭니다. 앱을 띄우지 않는 저장소면 필요 없습니다"],
+  guard: ["가드 허용 목록", "기본 규칙으로 충분합니다. 예외가 필요할 때만 .devkit/guard.json 에 적습니다"],
+  peer_review: ["동료 리뷰 설정", "/devkit:peer-review 를 쓸 때 만듭니다"],
+  screen_profile: ["화면 개발 프로필", "/devkit:develop-screen 을 쓸 때 만듭니다"],
+  project_skills: ["프로젝트 스킬 / 에이전트", "선택입니다. 반복 작업이 보이면 /devkit:suggest-skills 로 추가합니다"],
+  devkit_excluded: [".devkit Git 제외", "첫 기록을 남길 때 record_run.py 가 .git/info/exclude 에 .devkit/ 를 넣습니다"],
 };
 export const GROUP = {
   flow_start: "세팅", flow_build: "분석 · 개발", flow_check: "점검 · 실행", flow_ship: "커밋 · PR", flow_review: "리뷰",
@@ -32,7 +32,7 @@ export const GROUP = {
   router: "라우터", rules: "docs/rules", guide: "docs/guide", agent: "에이전트", skill: "프로젝트 스킬",
   ov_now: "지금 상태", ov_work: "이번 주 작업", ov_look: "확인할 것", ov_runs: "최근 실행 기록",
   t_recent: "최근 7일", t_older: "8 – 14일", t_old: "14일 넘게 안 건드림 — 보관해도 되는 기록",
-  wt: "Worktree", svc: "run-app 서비스", chk: "체크리스트", run: "분석 없는 실행 기록",
+  wt: "Worktree", svc: "run-app 서비스", chk: "필수 세팅", chk_later: "쓸 때 생김 — 해당 스킬이 처음 쓸 때 만들거나 물어봅니다", run: "분석 없는 실행 기록",
 };
 // [id, label, icon, tip]
 export const TABS = [
@@ -69,6 +69,16 @@ function older(a, b) {
   return false;
 }
 export function devkitNeed(plugin) { return !plugin ? "install" : older(plugin.version, MIN_DEVKIT) ? "update" : null; }
+// Setup a repo needs before devkit works well; every other row is made by its skill on first use.
+export const REQUIRED = ["router", "rules"];
+// devkit_install / devkit_update: the plugin row, listed only while it is missing or old.
+export function required(c) { return c.id === "devkit_install" || c.id === "devkit_update" || REQUIRED.indexOf(c.id) >= 0; }
+// [ok, total] over the required rows.
+export function setupScore(s, plugin) {
+  const rows = (plugin === undefined ? s.setup : setupRows(s, plugin)).filter(required);
+  return [rows.filter((c) => c.ok).length, rows.length];
+}
+export function setupGaps(s, plugin) { return (plugin === undefined ? s.setup : setupRows(s, plugin)).some((c) => required(c) && !c.ok); }
 export function setupRows(s, plugin) {
   const need = devkitNeed(plugin);
   return (need ? [{ id: "devkit_" + need, ok: false, detail: need === "install" ? "설치 안 됨" : plugin.version + " < " + MIN_DEVKIT }] : []).concat(s.setup);
@@ -143,7 +153,7 @@ export function items(s, plugin, tab, opts) {
     s.worktrees.forEach((w) => { if (keep(w.path + " " + (w.branch || ""))) out.push({ key: "w:" + w.path, kind: "wt", d: w, group: "wt" }); });
     s.services.forEach((v) => { if (keep(v.instance + " " + v.name)) out.push({ key: "s:" + v.instance + "/" + v.name, kind: "svc", d: v, group: "svc" }); });
   } else {
-    setupRows(s, plugin).forEach((c) => { if (keep((CHECK[c.id] || [c.id])[0])) out.push({ key: "c:" + c.id, kind: "chk", d: c, group: "chk" }); });
+    setupRows(s, plugin).slice().sort((a, b) => required(b) - required(a)).forEach((c) => { if (keep((CHECK[c.id] || [c.id])[0])) out.push({ key: "c:" + c.id, kind: "chk", d: c, group: required(c) ? "chk" : "chk_later" }); });
     s.loose_runs.forEach((r) => out.push({ key: "r:" + r.path, kind: "run", d: r, group: "run" }));
   }
   return out;
@@ -169,7 +179,7 @@ function overview(s, plugin, fold) {
     const notes = [x.remaining_count ? "남은 확인 " + x.remaining_count : "", x.open_questions ? "질문 " + x.open_questions : "", age(x.updated)].filter(Boolean).join(" · ");
     row("ov_work", "tasks", "t:" + x.id, line[1], x.title || x.id, notes, { pill: line });
   });
-  setupRows(s, plugin).forEach((c) => { if (!c.ok) row("ov_look", "setup", "c:" + c.id, "ansi3", (CHECK[c.id] || [c.id])[0], c.id.indexOf("devkit_") === 0 ? c.detail : "아직 세팅 안 됨"); });
+  setupRows(s, plugin).forEach((c) => { if (!c.ok && required(c)) row("ov_look", "setup", "c:" + c.id, "ansi3", (CHECK[c.id] || [c.id])[0], c.id.indexOf("devkit_") === 0 ? c.detail : "아직 세팅 안 됨"); });
   ruleTree(s, fold).forEach((r) => { if (r.mode === "none") row("ov_look", "rules", "d:" + r.d.path, "ansi3", r.d.title || r.d.name, "아무 데서도 연결 안 된 규칙 문서"); });
   const runs = [];
   s.tasks.forEach((x) => x.runs.forEach((r) => runs.push([r, "tasks", "t:" + x.id, x.title || x.id])));

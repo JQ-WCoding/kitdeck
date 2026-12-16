@@ -66,7 +66,7 @@ export default class Kitdeck extends View {
     if (root === this.tabRoot) return;
     if (this.tabRoot) this.tabs[this.tabRoot] = this.tab;
     this.tabRoot = root;
-    const gaps = (this.plugin !== undefined && M.devkitNeed(this.plugin)) || s.setup.some((c) => !c.ok);
+    const gaps = M.setupGaps(s, this.plugin);
     this.tab = this.tabs[root] || (gaps ? "setup" : "overview");
   }
   loadPlugin(cx) {
@@ -201,7 +201,7 @@ export default class Kitdeck extends View {
       const up = s.services.filter((v) => v.up).length;
       top.child(h_flex().flex_wrap().gap(6)
         .when(!!s.repo.branch, (e) => e.child(this.chip(t, icon("git-branch", 12, t.muted), s.repo.branch)))
-        .child(this.chip(t, "세팅", s.setup.filter((c) => c.ok).length + "/" + s.setup.length))
+        .child(this.chip(t, "세팅", M.setupScore(s, this.plugin).join("/")))
         .child(this.chip(t, "이번 주 작업", s.tasks.filter((x) => M.daysAgo(x) <= M.RECENT_DAYS).length))
         .child(this.chip(t, "worktree", s.worktrees.length))
         .when(s.services.length > 0, (e) => e.child(this.chip(t, "실행 중", up + "/" + s.services.length)))
@@ -217,7 +217,7 @@ export default class Kitdeck extends View {
       rules: s.rules.filter((d) => d.group !== "skill").length,
       skills: (P ? P.skills.length - M.HIDDEN_SKILLS.length : 0) + s.rules.filter((d) => d.group === "skill").length,
       tasks: s.tasks.filter((x) => M.daysAgo(x) <= M.RECENT_DAYS).length || "", run: s.worktrees.length + s.services.length,
-      setup: s.setup.filter((c) => c.ok).length + "/" + s.setup.length,
+      setup: M.setupScore(s, P).join("/"),
     } : {};
     return h_flex().mx(12).mt(10).p(3).gap(2).rounded(8).bg(t.raised).children(M.TABS.map(([id, label, ic]) => {
       const on = this.tab === id;
@@ -245,7 +245,7 @@ export default class Kitdeck extends View {
     } else if (this.tab === "setup") {
       const need = M.devkitNeed(this.plugin);
       if (need && this.plugin !== undefined) box.child(h_flex().child(this.button(t, "kd-devkit", h_flex().gap(6).items_center().child(icon("download", 13, t.accent_foreground)).child(need === "install" ? "devkit 설치" : "devkit 업데이트"), (_e, cx) => this.devkit(need, cx), "primary")));
-      else box.child(h_flex().child(this.button(t, "kd-setup", h_flex().gap(6).items_center().child(icon("settings", 13, t.foreground)).child(s.setup.every((c) => c.ok) ? "세팅 다시 보기" : "빠진 세팅 채우기"), (_e, cx) => this.act("/devkit:setup", cx))));
+      else box.child(h_flex().child(this.button(t, "kd-setup", h_flex().gap(6).items_center().child(icon("settings", 13, t.foreground)).child(M.setupGaps(s, this.plugin) ? "빠진 세팅 채우기" : "세팅 다시 보기"), (_e, cx) => this.act("/devkit:setup", cx))));
     } else if (this.tab === "run") {
       const up = s.services.some((v) => v.up);
       box.child(h_flex().child(this.button(t, "kd-run", h_flex().gap(6).items_center().child(icon(up ? "x" : "play", 13, t.foreground)).child(up ? "앱 멈추기" : "앱 띄우기"), (_e, cx) => this.act(up ? "/devkit:run-app down" : "/devkit:run-app up", cx))));
@@ -308,7 +308,8 @@ export default class Kitdeck extends View {
       return [this.dot(t, d.up ? "ansi2" : "dim"), this.lines(t, d.instance + "/" + d.name, d.up ? "실행 중" : "멈춤"), div().text_size(12).text_color(t.dim).child(d.port ? ":" + d.port : "")];
     }
     if (it.kind === "chk") {
-      return [div().w(14).text_color(col(t, d.ok ? "ansi2" : "dim")).child(d.ok ? "✓" : "○"), div().flex_1().truncate().text_size(13).text_color(t.foreground).child((M.CHECK[d.id] || [d.id])[0]),
+      const need = M.required(d);
+      return [div().w(14).text_color(col(t, d.ok ? "ansi2" : need ? "ansi3" : "dim")).child(d.ok ? "✓" : need ? "!" : "·"), div().flex_1().truncate().text_size(13).text_color(need || d.ok ? t.foreground : t.muted).child((M.CHECK[d.id] || [d.id])[0]),
         div().flex_none().text_size(11).text_color(t.dim).child(d.detail || "")];
     }
     if (it.kind === "run") return [this.dot(t, "dim"), div().flex_1().text_size(13).text_color(t.foreground).child(d.kind), h_flex().gap(6).child(this.verdict(t, d.verdict)).child(div().text_size(11).text_color(t.dim).child(M.when(d.finished_at)))];
@@ -425,9 +426,9 @@ export default class Kitdeck extends View {
         .when(!!d.path, (e) => e.child(this.md(t, it.key, this.loadText(d.path, cx))));
     } else if (it.kind === "chk") {
       const c = M.CHECK[d.id] || [d.id, ""];
-      box.child(title(c[0])).child(h_flex().gap(6).child(this.chip(t, d.ok ? "있음" : "없음", null, d.ok ? "ansi2" : "dim")).when(!!d.detail, (e) => e.child(this.chip(t, d.detail))))
+      box.child(title(c[0])).child(h_flex().gap(6).child(this.chip(t, d.ok ? "있음" : M.required(d) ? "빠짐" : "아직 안 씀", null, d.ok ? "ansi2" : M.required(d) ? "ansi3" : "dim")).when(!!d.detail, (e) => e.child(this.chip(t, d.detail))))
         .when(!!d.path, (e) => e.child(loc(d.path)))
-        .child(div().p(10).rounded(6).bg(t.surface).text_size(12).text_color(t.muted).child((d.ok ? "이 항목을 만드는 곳" : "세팅하려면") + " → " + c[1]));
+        .child(div().p(10).rounded(6).bg(t.surface).text_size(12).text_color(t.muted).child((d.ok || !M.required(d) ? "" : "세팅하려면 → ") + c[1]));
     } else if (it.kind === "run") {
       box.child(h_flex().gap(8).items_center().child(title(d.kind)).child(this.verdict(t, d.verdict))).child(loc(d.path)).child(this.mono(t, this.loadText(d.path, cx)));
     }

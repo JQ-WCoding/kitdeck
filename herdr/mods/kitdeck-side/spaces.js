@@ -158,7 +158,8 @@ export class SpaceList {
           const j = JSON.parse(r.stdout);
           if (!j.repo.devkit) continue;
           const since = Date.now() / 1000 - KD_RECENT;
-          next[s.id] = { ok: j.setup.filter((c) => c.ok).length, n: j.setup.length, recent: j.tasks.filter((x) => x.updated >= since).length, up: j.services.filter((v) => v.up).length, svc: j.services.length };
+          const need = j.setup.filter((c) => c.id === "router" || c.id === "rules"); // what /devkit:setup makes; the rest comes with first use
+          next[s.id] = { ok: need.filter((c) => c.ok).length, n: need.length, recent: j.tasks.filter((x) => x.updated >= since).length, up: j.services.filter((v) => v.up).length, svc: j.services.length };
         } catch { /* not a repo, or no kitdeck CLI */ }
       }
       this.kd = next;
