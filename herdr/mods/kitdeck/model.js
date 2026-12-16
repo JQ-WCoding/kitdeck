@@ -32,7 +32,7 @@ export const GROUP = {
   router: "라우터", rules: "docs/rules", guide: "docs/guide", agent: "에이전트", skill: "프로젝트 스킬",
   ov_now: "지금 상태", ov_work: "이번 주 작업", ov_look: "확인할 것", ov_runs: "최근 실행 기록",
   t_recent: "최근 7일", t_older: "8 – 14일", t_old: "14일 넘게 안 건드림 — 보관해도 되는 기록",
-  wt: "Worktree", svc: "run-app 서비스", chk: "필수 세팅", chk_later: "쓸 때 생김 — 해당 스킬이 처음 쓸 때 만들거나 물어봅니다", run: "분석 없는 실행 기록",
+  co: "Checkout · 서버", svc_gone: "지워진 worktree의 서버 기록", chk: "필수 세팅", chk_later: "쓸 때 생김 — 해당 스킬이 처음 쓸 때 만들거나 물어봅니다", run: "분석 없는 실행 기록",
 };
 // [id, label, icon, tip]
 export const TABS = [
@@ -150,8 +150,18 @@ export function items(s, plugin, tab, opts) {
     list.forEach((k) => { if (!placed[k.name]) row(k, "flow_other", "/devkit:" + k.name); });
     s.rules.filter((d) => d.group === "skill").forEach((d) => row({ name: d.name, description: d.summary, hint: "", path: d.path }, "proj_skill", "/" + d.name, true));
   } else if (tab === "run") {
-    s.worktrees.forEach((w) => { if (keep(w.path + " " + (w.branch || ""))) out.push({ key: "w:" + w.path, kind: "wt", d: w, group: "wt" }); });
-    s.services.forEach((v) => { if (keep(v.instance + " " + v.name)) out.push({ key: "s:" + v.instance + "/" + v.name, kind: "svc", d: v, group: "svc" }); });
+    // run-app runs one instance per checkout: "main" for the main checkout (git lists it first),
+    // the folder name for a worktree. Each checkout is listed with its own servers under it.
+    const placed = {};
+    s.worktrees.forEach((w, i) => {
+      const inst = i === 0 ? "main" : base(w.path);
+      const svcs = s.services.filter((v) => v.instance === inst);
+      svcs.forEach((v) => { placed[v.instance + "/" + v.name] = 1; });
+      if (!keep(w.path + " " + (w.branch || "") + " " + svcs.map((v) => v.name).join(" "))) return;
+      out.push({ key: "w:" + w.path, kind: "wt", d: w, main: i === 0, svcs, group: "co" });
+      svcs.forEach((v) => out.push({ key: "s:" + v.instance + "/" + v.name, kind: "svc", d: v, sub: true, group: "co" }));
+    });
+    s.services.forEach((v) => { if (!placed[v.instance + "/" + v.name] && keep(v.instance + " " + v.name)) out.push({ key: "s:" + v.instance + "/" + v.name, kind: "svc", d: v, group: "svc_gone" }); });
   } else {
     setupRows(s, plugin).slice().sort((a, b) => required(b) - required(a)).forEach((c) => { if (keep((CHECK[c.id] || [c.id])[0])) out.push({ key: "c:" + c.id, kind: "chk", d: c, group: required(c) ? "chk" : "chk_later" }); });
     s.loose_runs.forEach((r) => out.push({ key: "r:" + r.path, kind: "run", d: r, group: "run" }));

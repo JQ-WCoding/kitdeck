@@ -216,7 +216,7 @@ export default class Kitdeck extends View {
       overview: M.items(s, P, "overview", { fold: this.fold }).filter((i) => i.group === "ov_look").length || "",
       rules: s.rules.filter((d) => d.group !== "skill").length,
       skills: (P ? P.skills.length - M.HIDDEN_SKILLS.length : 0) + s.rules.filter((d) => d.group === "skill").length,
-      tasks: s.tasks.filter((x) => M.daysAgo(x) <= M.RECENT_DAYS).length || "", run: s.worktrees.length + s.services.length,
+      tasks: s.tasks.filter((x) => M.daysAgo(x) <= M.RECENT_DAYS).length || "", run: s.services.filter((v) => v.up).length || "",
       setup: M.setupScore(s, P).join("/"),
     } : {};
     return h_flex().mx(12).mt(10).p(3).gap(2).rounded(8).bg(t.raised).children(M.TABS.map(([id, label, ic]) => {
@@ -302,10 +302,12 @@ export default class Kitdeck extends View {
     }
     if (it.kind === "wt") {
       const ch = d.changes == null ? ["폴더 없음", "ansi1"] : d.changes ? ["±" + d.changes, "ansi3"] : ["✓", "ansi2"];
-      return [this.dot(t, d.current ? "ansi5" : "border"), this.lines(t, M.base(d.path), (d.branch || "") + " · " + d.head), div().text_size(12).text_color(col(t, ch[1])).child(ch[0])];
+      const up = it.svcs.filter((v) => v.up).length;
+      const sv = !it.svcs.length ? "서버 안 띄움" : up ? "서버 " + up + "/" + it.svcs.length + " 실행 중" : "서버 멈춤";
+      return [this.dot(t, d.current ? "ansi5" : "border"), this.lines(t, M.base(d.path) + (it.main ? "  · 원래 저장소" : ""), (d.branch || "") + " · " + d.head + " · " + sv), div().text_size(12).text_color(col(t, ch[1])).child(ch[0])];
     }
     if (it.kind === "svc") {
-      return [this.dot(t, d.up ? "ansi2" : "dim"), this.lines(t, d.instance + "/" + d.name, d.up ? "실행 중" : "멈춤"), div().text_size(12).text_color(t.dim).child(d.port ? ":" + d.port : "")];
+      return [div().w(it.sub ? 16 : 0).flex_none(), this.dot(t, d.up ? "ansi2" : "dim"), this.lines(t, it.sub ? d.name : d.instance + "/" + d.name, d.up ? "실행 중" : "멈춤"), div().text_size(12).text_color(t.dim).child(d.port ? ":" + d.port : "")];
     }
     if (it.kind === "chk") {
       const need = M.required(d);
