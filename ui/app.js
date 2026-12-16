@@ -26,12 +26,17 @@
   // devkit itself is installed through Claude Code's plugin CLI, typed into a shell tab the user watches.
   var MIN_DEVKIT = '0.20.0';
   var DEVKIT_CMD = {
-    install: 'claude plugin install devkit --marketplace JQ-WCoding/devkit',
-    update: 'claude plugin marketplace update devkit; claude plugin update devkit@devkit'
+    install: ['claude plugin install devkit --marketplace JQ-WCoding/devkit'],
+    update: ['claude plugin marketplace update devkit', 'claude plugin update devkit@devkit']
   };
+  // The chain typed into the popup shell: it exits (closing the popup) only when every command succeeded.
+  function devkitChain(need) {
+    var c = DEVKIT_CMD[need];
+    return /Win/.test(navigator.platform || '') ? c.join('; ') + '; if ($?) { exit }' : c.join(' && ') + ' && exit';
+  }
   var CHECK = {
-    devkit_install: [t('devkit plugin', 'devkit 플러그인'), DEVKIT_CMD.install],
-    devkit_update: [t('devkit plugin ', 'devkit 플러그인 ') + MIN_DEVKIT + '+', DEVKIT_CMD.update],
+    devkit_install: [t('devkit plugin', 'devkit 플러그인'), DEVKIT_CMD.install.join('; ')],
+    devkit_update: [t('devkit plugin ', 'devkit 플러그인 ') + MIN_DEVKIT + '+', DEVKIT_CMD.update.join('; ')],
     router: [t('Router doc', '라우터 문서'), '/devkit:setup'],
     rules: [t('Rules (docs/rules)', '규칙 (docs/rules)'), '/devkit:setup'],
     checks: [t('Lint · test commands', '린트·테스트 명령'), t('/devkit:check asks for them once and writes .devkit/checks.md', '/devkit:check 첫 실행 때 한 번 확인받아 .devkit/checks.md 에 적습니다')],
@@ -348,7 +353,7 @@
     el('projects').innerHTML = S.projects.map(function (p) {
       var s = S.snaps[p.path], err = S.errors[p.path];
       var meta = err ? '<span class="err">' + esc(err) + '</span>' : !s ? '…' :
-        esc(s.repo.branch || '') + ' · ' + t('setup', '세팅') + ' ' + s.setup.filter(function (c) { return c.ok; }).length + '/' + s.setup.length +
+        t('setup', '세팅') + ' ' + s.setup.filter(function (c) { return c.ok; }).length + '/' + s.setup.length +
         ' · ' + t('analyses', '분석') + ' ' + s.tasks.length + (s.services.length ? ' · ▲' + s.services.filter(function (v) { return v.up; }).length : '');
       var bar = '';
       if (s && s.tasks.length) {
@@ -357,13 +362,15 @@
           return n ? '<i style="width:' + (100 * n / s.tasks.length) + '%;background:' + STAGE[st][1] + '"></i>' : '';
         }).join('') + '</div>';
       }
+      // The selected project's sessions and what each one is doing (devkit's status hook), like herdr's agents list.
       var wts = '';
-      if (p.path === S.cur && s && s.worktrees.length) {
-        wts = '<div class="wts">' + s.worktrees.map(function (w) {
-          var n = window.kitTerm.count(w.path);
-          return '<div class="wt" data-wt="' + esc(w.path) + '" title="' + esc(w.path) + '"><span class="dot" style="background:' + (n ? 'var(--green)' : 'var(--line)') + '"></span>' +
-            '<span class="wn">' + esc(w.branch || base(w.path)) + '</span>' + (w.changes ? '<span class="q">±' + w.changes + '</span>' : '') +
-            '<button class="wc" data-claude="' + esc(w.path) + '" title="' + t('Start Claude here', '여기서 Claude 시작') + '">' + ic('play', 's') + '</button></div>';
+      var ses = p.path === S.cur ? window.kitTerm.list(p.path) : [];
+      if (ses.length) {
+        wts = '<div class="wts">' + ses.map(function (x) {
+          var dot = !x.alive ? 'var(--gray)' : x.state === 'working' ? 'var(--accent)' : x.state === 'waiting' ? 'var(--yellow)' : 'var(--green)';
+          var what = !x.alive ? t('ended', '종료') : x.state === 'waiting' ? t('needs you', '입력 대기') : x.state === 'working' ? (x.what || t('working', '작업 중')) : x.state === 'idle' ? t('idle', '대기') : '';
+          return '<div class="wt' + (x.focused ? ' on' : '') + '" data-ses="' + x.uid + '" title="' + esc(x.title) + '"><span class="dot' + (x.state === 'working' ? ' pulse' : '') + '" style="background:' + dot + '"></span>' +
+            ic(x.claude ? 'sparkles' : 'terminal', 's') + '<span class="wn">' + esc(x.title) + (x.popup ? ' ⧉' : '') + '</span>' + (what ? '<span class="sw' + (x.state === 'waiting' ? ' w' : '') + '">' + esc(what) + '</span>' : '') + '</div>';
         }).join('') + '</div>';
       }
       return '<div class="proj' + (p.path === S.cur ? ' on' : '') + '" data-path="' + esc(p.path) + '" title="' + esc(p.path) + '"><div class="name"><span class="ini">' + esc(base(p.path).replace(/[^A-Za-z0-9가-힣]/g, '').slice(0, 2)) +
@@ -437,7 +444,7 @@
     var a = el('actions'), html = '';
     if (s && S.tab === 'setup' && devkitNeed()) {
       var need = devkitNeed();
-      html += '<button class="act" data-devkit="' + need + '" title="' + esc(t('New shell: ', '새 셸: ') + DEVKIT_CMD[need]) + '">' + ic('download', 's') + '<span class="al">' + (need === 'install' ? t('Install devkit', 'devkit 설치') : t('Update devkit', 'devkit 업데이트')) + '</span></button>';
+      html += '<button class="act" data-devkit="' + need + '" title="' + esc(t('Runs in a popup: ', '팝업에서 실행: ') + DEVKIT_CMD[need].join('; ')) + '">' + ic('download', 's') + '<span class="al">' + (need === 'install' ? t('Install devkit', 'devkit 설치') : t('Update devkit', 'devkit 업데이트')) + '</span></button>';
     } else if (s && S.tab === 'setup') {
       html += actBtn('/devkit:setup', s.setup.every(function (c) { return c.ok; }) ? t('Review setup', '세팅 다시 보기') : t('Set up what is missing', '빠진 세팅 채우기'), 'settings');
     } else if (s && S.tab === 'rules') {
@@ -625,6 +632,8 @@
     if (rm) { e.stopPropagation(); remove(rm.getAttribute('data-rm')); return; }
     var cl = e.target.closest('[data-claude]');
     if (cl) { e.stopPropagation(); window.kitTerm.open(S.cur, cl.getAttribute('data-claude'), 'claude', base(cl.getAttribute('data-claude'))); renderSide(); return; }
+    var se = e.target.closest('[data-ses]');
+    if (se) { e.stopPropagation(); window.kitTerm.focus(+se.getAttribute('data-ses')); renderSide(); return; }
     var wt = e.target.closest('[data-wt]');
     if (wt) { e.stopPropagation(); window.kitTerm.focusOrOpen(S.cur, wt.getAttribute('data-wt'), base(wt.getAttribute('data-wt'))); renderSide(); return; }
     var pr = e.target.closest('.proj');
@@ -636,11 +645,11 @@
     e.preventDefault(); e.stopPropagation();
     if (b.hasAttribute('data-act')) {
       var cmd = b.getAttribute('data-act');
-      window.kitTerm.open(S.cur, S.cur, "claude '" + cmd.replace(/'/g, '') + "'", cmd.replace('/devkit:', ''));
-      toast(t('New session: ', '새 세션: ') + cmd); renderSide(); return;
+      window.kitTerm.popup(S.cur, "claude '" + cmd.replace(/'/g, '') + "'", cmd, 'claude');
+      renderSide(); return;
     }
     if (b.hasAttribute('data-devkit')) {
-      window.kitTerm.shell(S.cur, DEVKIT_CMD[b.getAttribute('data-devkit')], 'devkit');
+      window.kitTerm.popup(S.cur, devkitChain(b.getAttribute('data-devkit')), 'devkit ' + b.getAttribute('data-devkit'), 'shell');
       toast(t('Restart open Claude sessions to use it', '설치가 끝나면 열린 Claude 세션을 다시 시작하세요')); renderSide(); return;
     }
     if (b.hasAttribute('data-archive')) {
@@ -711,6 +720,7 @@
     return ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + dir))];
   }
   var toastTimer = 0;
+  window.kitToast = function (m) { toast(m); };
   function toast(msg) {
     var b = el('toast'); b.textContent = msg; b.classList.add('on');
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { b.classList.remove('on'); }, 900);
@@ -816,6 +826,13 @@
     if (meta && !e.altKey && (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '_' || e.key === '0')) {
       e.preventDefault(); e.stopPropagation();
       setZoom(e.key === '0' ? 1 : zoomStep(e.key === '-' || e.key === '_' ? -1 : 1)); return;
+    }
+    var key = (e.key || '').toLowerCase();
+    // Like herdr: ⌘N adds a project (a herdr space), ⌘D / ⇧⌘D split right / down. Windows: Ctrl+Shift+N / O / E.
+    if (MAC ? (e.metaKey && !e.altKey && !e.shiftKey && key === 'n') : (e.ctrlKey && e.shiftKey && key === 'n')) { e.preventDefault(); e.stopPropagation(); pick(); return; }
+    if (S.cur && (MAC ? (e.metaKey && !e.altKey && key === 'd') : (e.ctrlKey && e.shiftKey && (key === 'o' || key === 'e')))) {
+      e.preventDefault(); e.stopPropagation();
+      window.kitTerm.split(MAC ? (e.shiftKey ? 'col' : 'row') : (key === 'e' ? 'col' : 'row')); renderSide(); return;
     }
     if (meta && S.cur) {
       var k = e.key.toLowerCase();

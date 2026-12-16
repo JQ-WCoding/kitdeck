@@ -2,11 +2,11 @@
 
 A desktop workspace for running Claude Code across your repositories, with each repo's [devkit](https://github.com/JQ-WCoding/devkit) state beside the terminal — in the spirit of herdr and Orca, kept small.
 
-- **Sidebar** — your projects with branch, devkit setup score, task count and a stage bar; the selected project lists its worktrees (click: terminal there, ▶: start Claude there)
+- **Sidebar** — your projects with devkit setup score, task count and a stage bar; the selected project lists its sessions and what each is doing (the devkit skill or agent, "needs you", idle), like herdr's agents list; click one to show it. Start Claude in a worktree from the Run tab
 - **Terminal (center)** — tabs of real shells per project; **▶ Claude** opens your login shell in the project and runs `claude`; sessions keep running while you switch projects
 - **devkit panel (right)** — Overview (what is happening and what needs a look), Rules, Skills, Analyses (records devkit:analyze left, with stage and verdicts), Run (worktrees, run-app services and live logs), Setup (what is missing and which devkit skill sets it up)
 
-The panel only reads: files, `git --no-optional-locks` and local ports. When the devkit plugin is missing or older than 0.20.0, the Setup tab's button becomes **Install devkit** / **Update devkit**: it opens a shell tab and runs Claude Code's own `claude plugin install devkit --marketplace JQ-WCoding/devkit` (or `claude plugin marketplace update devkit; claude plugin update devkit@devkit`) where you can watch it; kitdeck never installs anything by itself. The one write to a repo is Archive on the Analyses tab, which moves `.devkit/work/<task>` to `.devkit/archive/<task>` after a second click (move it back by hand to restore). Each tab has at most one action button: Setup runs `/devkit:setup` (or installs devkit, above), Run starts the app or, when it is up, stops it (`/devkit:run-app up|down`), Analyses archives finished analyses. Setup and Run open a new Claude terminal tab running `claude '<command>'`, so the session you work in is left alone. A skill's preview has one button that types its command into your Claude session without pressing Enter. The app also saves its project list.
+The panel only reads: files, `git --no-optional-locks` and local ports. When the devkit plugin is missing or older than 0.20.0, the Setup tab's button becomes **Install devkit** / **Update devkit**: it runs Claude Code's own `claude plugin install devkit --marketplace JQ-WCoding/devkit` (or `claude plugin marketplace update devkit; claude plugin update devkit@devkit`) in a popup where you can watch it; kitdeck never installs anything by itself. The one write to a repo is Archive on the Analyses tab, which moves `.devkit/work/<task>` to `.devkit/archive/<task>` after a second click (move it back by hand to restore). Each tab has at most one action button: Setup runs `/devkit:setup` (or installs devkit, above), Run starts the app or, when it is up, stops it (`/devkit:run-app up|down`), Analyses archives finished analyses. Setup and Run run `claude '<command>'` in a popup over the terminal, so the session you work in is left alone and no tab piles up. The popup closes 3 s after the run ends (devkit's status goes from working to idle; a shell command exits after it succeeded) and stays open while it waits for you or when FAIL is on screen; ✕ ends it, **Move to tab** keeps it. Without devkit 0.20.0 status the popup stays until you close it. A skill's preview has one button that types its command into your Claude session without pressing Enter. The app also saves its project list.
 
 The Rules tree marks each doc by how Claude Code gets it: **always** (CLAUDE.md and its `@path` imports, loaded at session start), **on demand** (a plain markdown link; Claude opens it only when the task calls for it) and **unlinked** (nothing loaded points to it, so it is likely never read).
 
@@ -17,6 +17,8 @@ The UI is English by default and Korean when the system language is Korean; the 
 When a terminal session exits (Claude quit, or `exit` in a shell) its tab closes and, if it was the last one, the empty view offers Claude and Shell again; a session that dies within 3 s stays open so its error can be read.
 
 An analysis's stage follows devkit's one rule (`skills/check/scripts/task_status.py`; kitdeck runs the same cases from `core/tests/task_status_cases.json`, a copy of devkit's file): analyzed → approved → checked → tried (a hands-on check by Claude or you; 👤 when you did it) → verified → **done**, when the newest verifier passed (or passed with items left, shown as "left N") and nothing was recorded after it. A task that stops early just shows how far it got. "Verify again" means something was recorded after the last verifier run. `run-app up` records (`up`, or older `runtime` records with `started_at`) say the app started and do not count as a check. The preview's step strip shows which skill left which record and lists the rows left to check.
+
+**Korean input.** WebKit's macOS Korean IME edits a syllable in place without composition events, which stock xterm.js drops (xterm.js #6284). Like herdr's marked text, kitdeck holds the syllable being typed, underlines it at the cursor, and sends the program only finished syllables (`ui/hangul.js`).
 
 Built with [Tauri 2](https://tauri.app) (Rust + the OS web view) and xterm.js. macOS and Windows (PowerShell).
 
@@ -37,6 +39,8 @@ Add a project with **+ 프로젝트 추가 / Add project** or by dropping a fold
 |---|---|
 | `⌘T` / `Ctrl+T` | new Claude session in the current project |
 | `⇧⌘T` | new shell |
+| `⌘D` / `⇧⌘D` | split the focused pane right / down with a shell in its folder (Windows `Ctrl+Shift+O` / `Ctrl+Shift+E`) |
+| `⌘N` | add a project (Windows `Ctrl+Shift+N`) |
 | `⌘W` | close the session |
 | `⇧⌘]` `⇧⌘[` | next / previous session |
 | `⌘B` | show or hide the project sidebar |
