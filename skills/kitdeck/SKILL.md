@@ -25,6 +25,7 @@ If the command is missing, tell the user to install it (README: `./install.sh` o
 | `rules[]` | `group` (router, rules, guide, agent, skill), `name`, `path` |
 | `tasks[]` | `id`, `title`, `stage`, `verdict`, `stale`, `remaining[]`, `remaining_count`, `human`, `blocked_by`, `status_line`, `approved`, `edited_after_approval`, `open_questions`, `runs[]` (latest per kind), `doc`, `updated` (epoch s) — newest first |
 | `loose_runs[]` | latest records in `.devkit/runs` (no task) |
+| `archived` | task folders in `.devkit/archive` |
 | `worktrees[]` | `path`, `branch`, `head`, `changes` (null = folder missing), `current` |
 | `services[]` | run-app services: `instance`, `name`, `port`, `pid`, `up`, `open` |
 

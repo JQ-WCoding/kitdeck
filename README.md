@@ -2,17 +2,17 @@
 
 A [devkit](https://github.com/JQ-WCoding/devkit) panel for the Herdr terminal workspace. Herdr runs the terminals and Claude Code sessions; kitdeck adds each repo's devkit state beside them.
 
-- **Right panel** (`herdr/mods/kitdeck`): Overview (what is happening and what needs a look), Rules, Skills, Analyses (records `devkit:analyze` left, with stage and verdicts), Run (worktrees, run-app services and live logs), Setup (what is missing and which devkit skill sets it up). Drag its left edge (the grip) to resize; fold it with the button in its header, **devkit** in the tab bar or **⌥⌘B**.
-- **Sidebar** (`herdr/mods/kitdeck-side`): Herdr's Spaces and Agents lists, plus a devkit repo's setup score, analysis count, running services and a stage bar under each space.
+- **Right panel** (`herdr/mods/kitdeck`): Overview (what is happening and what needs a look), Rules, Skills, Work records (each `.devkit/work` task as a record: what ran last and what it said, newest first by week; no stages), Run (worktrees, run-app services and live logs), Setup (what is missing and which devkit skill sets it up). Drag its left edge (the grip) to resize; fold it with the button in its header, **devkit** in the tab bar or **⌥⌘B**.
+- **Sidebar** (`herdr/mods/kitdeck-side`): Herdr's Spaces and Agents lists, plus a devkit repo's setup score, tasks touched this week and running services under each space.
 - **Status bar** (`herdr/mods/kitdeck-status`), under the terminal: whether the focused Claude session works, waits or idles, the devkit skill or agent it runs, how many other sessions work or wait, and whether devkit's status link is on. The skill comes from devkit's hook (0.20.2+), which writes `~/.local/state/kitdeck/status/<terminal>.json` in Herdr terminals; restart a Claude session after updating devkit.
 - **Tab bar** (`herdr/mods/kitdeck-tabs`): Herdr's tab bar with a **devkit** button that shows or hides the panel.
 - **Layout and themes** (`herdr/layouts/kitdeck.json`, `herdr/themes`): Spaces, Agents, the terminal and the panel as rounded cards over a navy gradient (`kitdeck-navy`); `kitdeck-graphite` is the near-black alternative (set the layout's `theme`).
 - **CLI** (`cli`, `core`): `kitdeck --json -C <repo>` prints the state the panel shows; the panel and sidebar read nothing else.
 - **Claude Code skill** (`skills/kitdeck`, plugin `kitdeck`): lets Claude read the same JSON.
 
-The panel only reads files, `git --no-optional-locks` and local ports. Its buttons run Claude Code in a Herdr popup: `/devkit:setup`, `/devkit:run-app up|down`, and installing or updating devkit when it is missing or older than 0.20.0. A skill's preview types its command into your Claude session without pressing Enter. The one write to a repo is Archive on the Analyses tab, which moves `.devkit/work/<task>` to `.devkit/archive/<task>` after a second click.
+The panel only reads files, `git --no-optional-locks` and local ports. Its buttons run Claude Code in a Herdr popup: `/devkit:setup`, `/devkit:run-app up|down`, and installing or updating devkit when it is missing or older than 0.20.0. A skill's preview types its command into your Claude session without pressing Enter. The only writes to a repo are on the Work records tab, each after a second click: Archive moves `.devkit/work/<task>` (one, or every task untouched for 14 days) to `.devkit/archive/<task>`, and Empty archive deletes `.devkit/archive` (`kitdeck --purge-archive`).
 
-An analysis's stage follows devkit's rule (`skills/check/scripts/task_status.py`; `core/tests/task_status_cases.json` is a copy of its cases): analyzed → approved → checked → tried → verified → **done**.
+The panel does not track tasks to "done": people end a Claude session without closing anything, so it shows records, not a lifecycle. Track work in Notion or Jira if you need that. The CLI still reports devkit's stage (`skills/check/scripts/task_status.py`; `core/tests/task_status_cases.json` is a copy of its cases) for Claude to read during a session.
 
 ## Install
 

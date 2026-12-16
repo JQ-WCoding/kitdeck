@@ -5,26 +5,30 @@ const HELP: &str = "kitdeck - print a repo's devkit state as JSON (schema kitdec
 Usage: kitdeck [--json] [-C <path>]
        kitdeck --plugin
        kitdeck -C <repo> --archive <task id>...
+       kitdeck -C <repo> --purge-archive
 
   -C, --path <path>  repo to read (default: the current directory; a worktree resolves to its main checkout)
       --json         accepted for clarity; JSON is the only output
       --plugin       the installed devkit plugin (version, skills) as JSON, or null
       --archive <id> move .devkit/work/<id> to .devkit/archive/<id> (repeatable); prints how many moved
+      --purge-archive  delete .devkit/archive (the archived task folders); prints how many were there
   -h, --help         this help
   -V, --version      version
 
-The desktop app (kitdeck.app / kitdeck.exe) shows the same state with a project sidebar.
+kitdeck's Herdr mods (herdr/ in its repo) show the same state beside the terminal.
 ";
 
 fn main() {
     let mut path: Option<PathBuf> = None;
     let mut plugin = false;
     let mut archive: Vec<String> = Vec::new();
+    let mut purge = false;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--json" => {}
             "--plugin" => plugin = true,
+            "--purge-archive" => purge = true,
             "--archive" => match args.next() {
                 Some(id) => archive.push(id),
                 None => fail("--archive needs a task id"),
@@ -59,6 +63,14 @@ fn main() {
     };
     if !start.is_dir() {
         fail(&format!("not a directory: {}", start.display()));
+    }
+    if purge {
+        let root = kitdeck_core::Scanner::new(&start).scan(false).repo.root;
+        match kitdeck_core::purge_archive(std::path::Path::new(&root)) {
+            Ok(n) => println!("{n}"),
+            Err(e) => fail(&e),
+        }
+        return;
     }
     if !archive.is_empty() {
         let root = kitdeck_core::Scanner::new(&start).scan(false).repo.root;

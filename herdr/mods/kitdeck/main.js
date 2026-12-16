@@ -24,7 +24,7 @@ export default class Kitdeck extends View {
   init(_props, cx) {
     if (props()?.bar) return this.initBar(cx);
     this.snap = null; this.err = null; this.plugin = undefined; this.cwd = null; this.loading = false;
-    this.tab = "overview"; this.sel = {}; this.stage = null; this.filter = ""; this.texts = {}; this.arm = null;
+    this.tab = "overview"; this.sel = {}; this.filter = ""; this.texts = {}; this.arm = null;
     try { this.fold = JSON.parse(localStorage.getItem(FOLD_KEY) || "{}"); } catch (_e) { this.fold = {}; }
     this.input = InputState.new({ placeholder: "찾기" });
     this.input.on("change", (_e, cx) => { this.filter = this.input.value(); cx.notify(); });
@@ -81,7 +81,7 @@ export default class Kitdeck extends View {
     return have ? have.text : null;
   }
   root() { return this.snap ? this.snap.repo.root : null; }
-  list() { return M.items(this.snap, this.plugin, this.tab, { fold: this.fold, filter: this.filter, stage: this.stage }); }
+  list() { return M.items(this.snap, this.plugin, this.tab, { fold: this.fold, filter: this.filter }); }
   visible(its) { return its.filter((i) => !i.hidden && !this.fold["g|" + this.tab + "|" + i.group]); }
   selKey() { return this.sel[this.root() + "|" + this.tab]; }
   current() {
@@ -146,7 +146,16 @@ export default class Kitdeck extends View {
     if (this.arm !== id) { this.arm = id; cx.timer.after(4000, (cx) => { if (this.arm === id) { this.arm = null; cx.notify(); } }); cx.notify(); return; }
     this.arm = null; fn();
   }
-  oldDone() { const cut = Date.now() / 1000 - 14 * 86400; return (this.snap ? this.snap.tasks : []).filter((x) => x.stage === "done" && x.updated < cut); }
+  oldTasks() { return (this.snap ? this.snap.tasks : []).filter(M.isOld); }
+  // Deletes .devkit/archive for good (the CLI touches nothing else).
+  purge(cx) {
+    const root = this.root();
+    cx.spawn(async (cx) => {
+      const r = await exec(KD(), ["-C", root, "--purge-archive"]);
+      notify({ title: r.code === 0 ? "보관함 비움: " + r.stdout.trim() : "보관함 비우기 실패", body: r.code === 0 ? ".devkit/archive 삭제" : r.stderr, level: r.code === 0 ? "success" : "error" });
+      this.load(this.cwd, cx);
+    });
+  }
 
   // ---------- small parts ----------
   pill(t, label, c) { const cc = col(t, c); return div().px(6).h(18).flex().items_center().rounded(4).text_size(11).text_color(cc).bg(alpha(cc, 0.16)).child(String(label ?? "")); }
@@ -183,7 +192,7 @@ export default class Kitdeck extends View {
       top.child(h_flex().flex_wrap().gap(6)
         .when(!!s.repo.branch, (e) => e.child(this.chip(t, icon("git-branch", 12, t.muted), s.repo.branch)))
         .child(this.chip(t, "세팅", s.setup.filter((c) => c.ok).length + "/" + s.setup.length))
-        .child(this.chip(t, "분석", s.tasks.length))
+        .child(this.chip(t, "이번 주 작업", s.tasks.filter((x) => M.daysAgo(x) <= M.RECENT_DAYS).length))
         .child(this.chip(t, "worktree", s.worktrees.length))
         .when(s.services.length > 0, (e) => e.child(this.chip(t, "실행 중", up + "/" + s.services.length)))
         .when(!s.repo.devkit, (e) => e.child(this.chip(t, ".devkit 없음", null, "ansi3"))));
@@ -197,7 +206,7 @@ export default class Kitdeck extends View {
       overview: M.items(s, P, "overview", { fold: this.fold }).filter((i) => i.group === "ov_look").length || "",
       rules: s.rules.filter((d) => d.group !== "skill").length,
       skills: (P ? P.skills.length - M.HIDDEN_SKILLS.length : 0) + s.rules.filter((d) => d.group === "skill").length,
-      tasks: s.tasks.length, run: s.worktrees.length + s.services.length,
+      tasks: s.tasks.filter((x) => M.daysAgo(x) <= M.RECENT_DAYS).length || "", run: s.worktrees.length + s.services.length,
       setup: s.setup.filter((c) => c.ok).length + "/" + s.setup.length,
     } : {};
     return h_flex().mx(12).mt(10).p(3).gap(2).rounded(8).bg(t.raised).children(M.TABS.map(([id, label, ic]) => {
@@ -215,16 +224,14 @@ export default class Kitdeck extends View {
       .on_mouse_down("left", stop).child(Input.new(this.input).h_full().w_full().text_size(12).text_color(t.foreground)));
     if (!s) return box;
     if (this.tab === "tasks") {
-      const f = h_flex().flex_wrap().gap(4);
-      const stageBtn = (st, label, c) => h_flex().id("st-" + (st || "all")).h(22).px(8).items_center().rounded(11).text_size(11).cursor_pointer()
-        .bg(this.stage === st ? t.selected : t.surface).text_color(this.stage === st ? t.foreground : col(t, c))
-        .on_click((_e, cx) => { this.stage = st; cx.notify(); }).child(label);
-      f.child(stageBtn(null, "전체 " + s.tasks.length, "muted"));
-      M.STAGES.forEach((st) => { const k = s.tasks.filter((x) => x.stage === st).length; if (k) f.child(stageBtn(st, M.STAGE[st][0] + " " + k, M.STAGE[st][1])); });
-      box.child(f);
-      const old = this.oldDone();
-      if (old.length) box.child(h_flex().child(this.button(t, "kd-arch-old", this.arm === "old" ? "한 번 더 누르면 보관: " + old.length : "끝난 작업 정리 (14일+) " + old.length,
-        (_e, cx) => this.armOr("old", () => this.archive(old.map((x) => x.id), cx), cx), "warn")));
+      const old = this.oldTasks(), recent = s.tasks.filter((x) => M.daysAgo(x) <= M.RECENT_DAYS).length;
+      box.child(div().text_size(11).text_color(t.dim).child("최근 7일 " + recent + " · 전체 " + s.tasks.length + " · 보관함 " + (s.archived || 0)));
+      const acts = h_flex().flex_wrap().gap(6);
+      if (old.length) acts.child(this.button(t, "kd-arch-old", this.arm === "old" ? "한 번 더 누르면 보관: " + old.length : "14일 넘은 기록 보관 " + old.length,
+        (_e, cx) => this.armOr("old", () => this.archive(old.map((x) => x.id), cx), cx), "warn"));
+      if (s.archived) acts.child(this.button(t, "kd-purge", this.arm === "purge" ? "한 번 더 누르면 영구 삭제: " + s.archived : "보관함 비우기 " + s.archived,
+        (_e, cx) => this.armOr("purge", () => this.purge(cx), cx), "warn"));
+      if (old.length || s.archived) box.child(acts);
     } else if (this.tab === "setup") {
       const need = M.devkitNeed(this.plugin);
       if (need && this.plugin !== undefined) box.child(h_flex().child(this.button(t, "kd-devkit", h_flex().gap(6).items_center().child(icon("download", 13, t.accent_foreground)).child(need === "install" ? "devkit 설치" : "devkit 업데이트"), (_e, cx) => this.devkit(need, cx), "primary")));
@@ -249,14 +256,14 @@ export default class Kitdeck extends View {
       if (Array.isArray(it.side)) side.child(div().text_size(12).text_color(col(t, it.side[1])).child(it.side[0]));
       else if (it.side && it.side.pill) side.child(this.pill(t, it.side.pill[0], it.side.pill[1]));
       else if (it.side && it.side.age) side.child(this.verdict(t, it.side.verdict)).child(div().text_size(11).text_color(t.dim).child(it.side.age));
-      side.child(h_flex().id("jump-" + it.key).cursor_pointer().on_click((_e, cx) => { this.sel[this.root() + "|" + it.tab] = it.target.key; if (it.tab === "tasks") this.stage = null; this.tab = it.tab; cx.stop_propagation(); cx.notify(); })
+      side.child(h_flex().id("jump-" + it.key).cursor_pointer().on_click((_e, cx) => { this.sel[this.root() + "|" + it.tab] = it.target.key; this.tab = it.tab; cx.stop_propagation(); cx.notify(); })
         .child(icon("chevron-right", 14, t.dim)));
       return [this.dot(t, it.dot), this.lines(t, it.t1, it.t2), side];
     }
     if (it.kind === "task") {
-      const p = M.stagePill(d.stage, d);
-      return [this.pill(t, p[0], p[1]), this.lines(t, d.id, d.title || "—"),
-        h_flex().gap(6).items_center().flex_none().child(this.verdict(t, d.verdict))
+      const p = M.taskLine(d);
+      return [this.dot(t, p[1]), this.lines(t, d.title || d.id, p[0] + (d.remaining_count ? " · 남은 확인 " + d.remaining_count : "")),
+        h_flex().gap(6).items_center().flex_none()
           .when(!!d.open_questions, (e) => e.child(div().text_size(11).text_color(col(t, "ansi3")).child("?" + d.open_questions)))
           .when(!!d.edited_after_approval, (e) => e.child(div().text_size(11).text_color(col(t, "ansi5")).child("✎")))
           .child(div().text_size(11).text_color(t.dim).child(M.age(d.updated)))];
@@ -352,28 +359,22 @@ export default class Kitdeck extends View {
     const title = (s) => div().text_size(16).font_semibold().text_color(t.foreground).child(s);
     const loc = (s) => div().text_size(11).text_color(t.dim).font_family(settings().font_family ?? "Menlo").child(s);
     if (it.kind === "task") {
-      const p = M.stagePill(d.stage, d);
+      const p = M.taskLine(d);
       box.child(title(d.title || d.id))
-        .child(h_flex().flex_wrap().gap(6).child(this.pill(t, p[0], p[1])).child(this.verdict(t, d.verdict))
+        .child(h_flex().flex_wrap().gap(6).child(this.pill(t, p[0], p[1]))
           .when(!!d.approved, (e) => e.child(this.chip(t, "승인본 있음")))
           .when(!!d.edited_after_approval, (e) => e.child(this.chip(t, "✎ 승인 후 수정됨", null, "ansi5")))
           .when(!!d.open_questions, (e) => e.child(this.chip(t, "확인 필요 " + d.open_questions, null, "ansi3")))
           .child(this.chip(t, M.age(d.updated))))
         .child(loc(d.path))
-        .child(h_flex().gap(2).children(M.flow(d).map(([label, skill, state], i) => {
-          const c = col(t, M.FLOWCOLOR[state] || "dim"), on = state !== "no" && state !== "na";
-          return v_flex().id("fs-" + i).flex_1().min_w(0).gap(2).child(div().h(3).rounded(2).bg(on ? c : t.border))
-            .child(div().truncate().text_size(11).text_color(on ? t.foreground : t.dim).child(label))
-            .child(div().truncate().text_size(10).text_color(t.dim).child(skill))
-            .child(div().text_size(10).text_color(c).child(M.flowWord(state, d)));
-        })))
         .when(!!(d.remaining && d.remaining.length), (e) => e.child(v_flex().gap(2).p(8).rounded(6).bg(t.surface).child(div().text_size(11).text_color(t.dim).child("남은 확인"))
           .children(d.remaining.map((r) => div().text_size(12).text_color(t.foreground).child(r.name + "  " + r.result + (r.detail ? " — " + r.detail : ""))))))
-        .when(d.stage === "verified" && !!d.stale, (e) => e.child(div().p(8).rounded(6).bg(t.surface).text_size(12).text_color(col(t, "ansi3")).child("마지막 검증 뒤에 새 기록이 있습니다. devkit:verifier 를 다시 돌리면 정리됩니다.")))
         .child(h_flex().gap(8).items_center().child(this.button(t, "kd-arch-" + d.id, h_flex().gap(6).items_center().child(icon("folder-plus", 13, col(t, "ansi3"))).child(this.arm === d.id ? "한 번 더 누르면 보관" : "보관"),
           (_e, cx) => this.armOr(d.id, () => this.archive([d.id], cx), cx), "warn")).child(div().text_size(11).text_color(t.dim).child(".devkit/archive 로 옮김")));
-      if (d.runs.length) box.child(v_flex().gap(4).children(d.runs.map((r, i) => h_flex().id("run-" + i).gap(8).items_start()
-        .child(div().w(70).flex_none().text_size(12).text_color(t.foreground).child(r.kind))
+      // Records newest first: what ran, what it said, on which commit.
+      const runs = d.runs.slice().sort((a, b) => (b.finished_at || "").localeCompare(a.finished_at || ""));
+      if (runs.length) box.child(v_flex().gap(4).children(runs.map((r, i) => h_flex().id("run-" + i).gap(8).items_start()
+        .child(div().w(70).flex_none().text_size(12).text_color(t.foreground).child(M.KIND[r.kind] || r.kind))
         .child(div().w(44).flex_none().child(this.verdict(t, r.verdict) || ""))
         .child(v_flex().w(120).flex_none().child(div().truncate().text_size(11).text_color(t.dim).child((r.branch || "") + " " + (r.commit || ""))).child(div().text_size(11).text_color(t.dim).child(M.when(r.finished_at))))
         .child(div().flex_1().min_w(0).text_size(12).text_color(t.muted).child((r.by === "user" ? "👤 " : "") + (r.summary || "") + (r.known ? "" : " (devkit 기록 아님)"))))));

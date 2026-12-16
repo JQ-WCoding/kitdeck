@@ -25,6 +25,8 @@ pub struct Snapshot {
     pub tasks: Vec<Task>,
     /// Latest record per kind in .devkit/runs (records written without a task).
     pub loose_runs: Vec<Run>,
+    /// Task folders moved to .devkit/archive (purge_archive deletes them).
+    pub archived: usize,
     pub worktrees: Vec<Worktree>,
     pub services: Vec<Service>,
 }
@@ -250,6 +252,9 @@ impl Scanner {
             rules: self.rules(),
             tasks: self.tasks(&devkit.join("work")),
             loose_runs: latest_runs(&devkit.join("runs")),
+            archived: fs::read_dir(devkit.join("archive"))
+                .map(|d| d.flatten().filter(|e| e.path().is_dir()).count())
+                .unwrap_or(0),
             worktrees: self.git_info.worktrees.clone(),
             services: services(&devkit.join("runtime")),
         }
@@ -498,6 +503,22 @@ pub fn archive_task(root: &Path, id: &str) -> Result<PathBuf, String> {
     }
     fs::rename(&src, &dst).map_err(|e| e.to_string())?;
     Ok(dst)
+}
+
+/// Deletes .devkit/archive under root (the task folders archive_task moved there) and returns
+/// how many folders it held. Nothing else is touched; a missing archive deletes nothing.
+pub fn purge_archive(root: &Path) -> Result<usize, String> {
+    let dir = root.join(".devkit/archive");
+    if !dir.is_dir() {
+        return Ok(0);
+    }
+    let n = fs::read_dir(&dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .count();
+    fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(n)
 }
 
 /// The installed devkit Claude Code plugin and its skills (global, not per repo).
@@ -1588,6 +1609,19 @@ mod tests {
             assert!(archive_task(&f.0, bad).is_err(), "{bad}");
         }
         assert!(Scanner::new(&f.0).scan(false).tasks.is_empty());
+        assert_eq!(Scanner::new(&f.0).scan(false).archived, 2);
+    }
+
+    #[test]
+    fn purge_archive_deletes_only_the_archive() {
+        let f = Fixture::new("purge");
+        f.put(".devkit/work/keep/analysis.md", "# keep\n");
+        f.put(".devkit/archive/a/analysis.md", "# a\n");
+        f.put(".devkit/archive/b/analysis.md", "# b\n");
+        assert_eq!(purge_archive(&f.0).unwrap(), 2);
+        assert!(!f.0.join(".devkit/archive").exists());
+        assert!(f.0.join(".devkit/work/keep/analysis.md").is_file());
+        assert_eq!(purge_archive(&f.0).unwrap(), 0);
     }
 
     /// The same case file devkit's task_status_test.py reads (copied from skills/check/scripts/).

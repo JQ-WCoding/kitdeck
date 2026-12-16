@@ -1,12 +1,11 @@
 // kitdeck's devkit panel model: turns a `kitdeck --json` snapshot and the devkit plugin into
 // the rows each tab lists. Ported from kitdeck's ui/app.js (items, overview, ruleTree); no UI here.
 
-export const STAGES = ["analyzing", "approved", "checked", "tried", "verified", "done", "other"];
-// [label, theme color name]
-export const STAGE = {
-  analyzing: ["분석", "muted"], approved: ["승인", "muted"], checked: ["점검", "muted"],
-  tried: ["동작 확인", "ansi6"], verified: ["검증", "ansi3"], done: ["완료", "ansi2"], other: ["기타", "dim"],
-};
+// A task is shown as a record (what ran last and what it said), not as a stage toward "done":
+// people end a Claude session without closing anything, so a lifecycle can't be read from files.
+export const KIND = { checks: "점검", verifier: "검증", runtime: "동작 확인", db: "DB 확인", baseline: "기준 비교", up: "앱 실행" };
+export const RECENT_DAYS = 7, OLD_DAYS = 14;
+const DAY = 86400;
 export const VERD = { PASS: "ansi2", FAIL: "ansi1", PARTIAL: "ansi3" };
 export const MIN_DEVKIT = "0.20.0";
 export const DEVKIT_CMD = {
@@ -31,7 +30,8 @@ export const GROUP = {
   flow_tidy: "정리", flow_other: "그 밖의 devkit 스킬", proj_skill: "이 프로젝트 스킬",
   tree: "라우터에서 시작 — Claude가 따라갈 수 있는 링크", orphan: "라우터에서 닿지 않는 문서",
   router: "라우터", rules: "docs/rules", guide: "docs/guide", agent: "에이전트", skill: "프로젝트 스킬",
-  ov_now: "지금 상태", ov_look: "확인할 것", ov_runs: "최근 실행 기록",
+  ov_now: "지금 상태", ov_work: "이번 주 작업", ov_look: "확인할 것", ov_runs: "최근 실행 기록",
+  t_recent: "최근 7일", t_older: "8 – 14일", t_old: "14일 넘게 안 건드림 — 보관해도 되는 기록",
   wt: "Worktree", svc: "run-app 서비스", chk: "체크리스트", run: "분석 없는 실행 기록",
 };
 // [id, label, icon, tip]
@@ -39,7 +39,7 @@ export const TABS = [
   ["overview", "개요", "activity", "이 저장소의 지금 상태와 확인할 것"],
   ["rules", "규칙", "book-open", "CLAUDE.md 와 연결된 규칙 문서"],
   ["skills", "스킬", "wand-sparkles", "devkit 스킬과 프로젝트 스킬 — Claude에서 실행"],
-  ["tasks", "분석 기록", "list-checks", "devkit:analyze 가 .devkit/work 에 남긴 기록과 진행 단계"],
+  ["tasks", "작업 기록", "list-checks", "devkit 작업별 기록 — 분석 문서와 점검·검증 결과"],
   ["run", "실행", "server", "Worktree 와 run-app 서비스"],
   ["setup", "세팅", "settings", "이 저장소의 devkit 세팅"],
 ];
@@ -73,18 +73,18 @@ export function setupRows(s, plugin) {
   const need = devkitNeed(plugin);
   return (need ? [{ id: "devkit_" + need, ok: false, detail: need === "install" ? "설치 안 됨" : plugin.version + " < " + MIN_DEVKIT }] : []).concat(s.setup);
 }
-// [label, color] of an analysis's pill: its status line decides the wording when a verifier ran
-export function stagePill(st, d) {
-  const s = STAGE[st] || STAGE.other;
-  let label = s[0], c = s[1];
-  if (d && st === "verified") {
-    if (d.stale) { label = "재검증 필요"; c = "ansi3"; }
-    else if (d.verdict === "FAIL") { label = "검증 실패"; c = "ansi1"; }
-    else if (d.blocked_by) { label = (d.blocked_by === "checks" ? "점검" : "동작 확인") + " 실패"; c = "ansi1"; }
-  }
-  if (d && st === "done" && d.remaining_count) label += " · 남음 " + d.remaining_count;
-  return [label, c];
+// The newest record of a task, app starts left out (they say the app ran, not what was checked).
+export function lastRun(d) {
+  return d.runs.filter((r) => r.kind !== "up").sort((a, b) => (a.finished_at || "").localeCompare(b.finished_at || "")).pop() || null;
 }
+// [label, color]: the newest result, or the analysis when nothing ran yet.
+export function taskLine(d) {
+  const r = lastRun(d);
+  if (!r) return [d.approved ? "분석 승인됨" : d.doc ? "분석 중" : "기록", "muted"];
+  return [(KIND[r.kind] || r.kind) + " " + (r.verdict === "PARTIAL" ? "PART" : r.verdict || ""), VERD[r.verdict] || "muted"];
+}
+export function daysAgo(d) { return (Date.now() / 1000 - d.updated) / DAY; }
+export function isOld(d) { return daysAgo(d) > OLD_DAYS; }
 
 // Claude reads rules from the router (CLAUDE.md) down its links: the reading order as a tree, then the rest.
 export function ruleTree(s, fold) {
@@ -120,10 +120,10 @@ export function items(s, plugin, tab, opts) {
   const keep = (text) => !f || text.toLowerCase().indexOf(f) >= 0;
   const out = [];
   if (tab === "tasks") {
-    s.tasks.forEach((x) => {
-      if (opts.stage && x.stage !== opts.stage) return;
+    s.tasks.slice().sort((a, b) => b.updated - a.updated).forEach((x) => {
       if (!keep(x.id + " " + x.title)) return;
-      out.push({ key: "t:" + x.id, kind: "task", d: x });
+      const days = daysAgo(x);
+      out.push({ key: "t:" + x.id, kind: "task", d: x, group: days <= RECENT_DAYS ? "t_recent" : days <= OLD_DAYS ? "t_older" : "t_old" });
     });
   } else if (tab === "rules") {
     ruleTree(s, fold).forEach((r) => {
@@ -163,45 +163,23 @@ function overview(s, plugin, fold) {
       w.changes == null ? null : w.changes ? ["±" + w.changes, "ansi3"] : ["변경 없음", "ansi2"]);
   });
   s.services.forEach((v) => { if (v.up) row("ov_now", "run", "s:" + v.instance + "/" + v.name, "ansi2", v.instance + "/" + v.name, "실행 중", v.port ? [":" + v.port, "dim"] : null); });
-  setupRows(s, plugin).forEach((c) => { if (!c.ok) row("ov_look", "setup", "c:" + c.id, "ansi3", (CHECK[c.id] || [c.id])[0], c.id.indexOf("devkit_") === 0 ? c.detail : "아직 세팅 안 됨"); });
-  const weekAgo = Date.now() / 1000 - 7 * 86400;
-  let picked = 0;
-  s.tasks.slice().sort((a, b) => b.updated - a.updated).forEach((x) => {
-    if (x.updated < weekAgo || picked >= 5) return;
-    const why = x.stage === "verified" && x.stale ? "검증 뒤 새 기록: 재검증 필요" : x.stage === "verified" ? "검증 또는 점검 실패" :
-      x.open_questions ? "확인 필요 " + x.open_questions : x.edited_after_approval ? "승인 후 수정됨" : "";
-    if (!why) return;
-    picked++;
-    row("ov_look", "tasks", "t:" + x.id, x.stage === "verified" && !x.stale ? "ansi1" : "ansi3", x.title || x.id, why, { pill: stagePill(x.stage, x) });
+  // The tasks touched this week, newest first, each with what ran last.
+  s.tasks.slice().sort((a, b) => b.updated - a.updated).filter((x) => daysAgo(x) <= RECENT_DAYS).slice(0, 5).forEach((x) => {
+    const line = taskLine(x);
+    const notes = [x.remaining_count ? "남은 확인 " + x.remaining_count : "", x.open_questions ? "질문 " + x.open_questions : "", age(x.updated)].filter(Boolean).join(" · ");
+    row("ov_work", "tasks", "t:" + x.id, line[1], x.title || x.id, notes, { pill: line });
   });
+  setupRows(s, plugin).forEach((c) => { if (!c.ok) row("ov_look", "setup", "c:" + c.id, "ansi3", (CHECK[c.id] || [c.id])[0], c.id.indexOf("devkit_") === 0 ? c.detail : "아직 세팅 안 됨"); });
   ruleTree(s, fold).forEach((r) => { if (r.mode === "none") row("ov_look", "rules", "d:" + r.d.path, "ansi3", r.d.title || r.d.name, "아무 데서도 연결 안 된 규칙 문서"); });
   const runs = [];
   s.tasks.forEach((x) => x.runs.forEach((r) => runs.push([r, "tasks", "t:" + x.id, x.title || x.id])));
   s.loose_runs.forEach((r) => runs.push([r, "setup", "r:" + r.path, "분석 없음"]));
   runs.sort((a, b) => (b[0].finished_at || "").localeCompare(a[0].finished_at || ""));
+  // App starts say the app ran, not what was checked.
+  for (let i = runs.length - 1; i >= 0; i--) if (runs[i][0].kind === "up") runs.splice(i, 1);
   runs.slice(0, 6).forEach(([r, tab, key, label]) => {
-    row("ov_runs", tab, key, r.verdict === "PASS" ? "ansi2" : r.verdict === "FAIL" ? "ansi1" : "ansi3", r.kind + (r.by === "user" ? " 👤" : ""), label,
+    row("ov_runs", tab, key, r.verdict === "PASS" ? "ansi2" : r.verdict === "FAIL" ? "ansi1" : "ansi3", (KIND[r.kind] || r.kind) + (r.by === "user" ? " 👤" : ""), label,
       { verdict: r.verdict, age: age(Date.parse(r.finished_at) / 1000) });
   });
   return out;
-}
-
-// The devkit steps of an analysis and the record each leaves: [label, skill, state, record]
-export function flow(d) {
-  const last = (kinds) => d.runs.filter((r) => kinds.indexOf(r.kind) >= 0 && r.known).sort((a, b) => (a.finished_at || "").localeCompare(b.finished_at || "")).pop();
-  const ck = last(["checks"]), vf = last(["verifier"]), hs = last(["runtime", "db"]);
-  const doneV = d.stage === "done" ? "done" : d.stage === "verified" ? (d.stale ? "again" : "FAIL") : "no";
-  return [
-    ["분석", "analyze", d.doc ? "ok" : "no"],
-    ["승인", "analyze", d.approved ? (d.edited_after_approval ? "warn" : "ok") : "no"],
-    ["개발", "develop", "na"],
-    ["점검", "check", ck ? ck.verdict : "no"],
-    ["동작 확인" + (d.human ? " 👤" : ""), "run-app", hs ? hs.verdict : "no"],
-    ["검증", "verifier", vf ? vf.verdict : "no"],
-    ["완료", "task_status", doneV],
-  ];
-}
-export const FLOWCOLOR = { ok: "ansi2", done: "ansi2", PASS: "ansi2", warn: "ansi5", PARTIAL: "ansi3", FAIL: "ansi1", again: "ansi3", na: "dim", no: "border" };
-export function flowWord(state, d) {
-  return { PARTIAL: "PART", PASS: "PASS", FAIL: "FAIL", again: "다시", done: d.remaining_count ? "남음 " + d.remaining_count : "✓" }[state] || "";
 }

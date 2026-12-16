@@ -8,8 +8,8 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "herdr";
 
-// kitdeck: stage order and colors of an analysis, as kitdeck's sidebar bar draws them.
-const KD_STAGES = [["analyzing", "muted"], ["approved", "muted"], ["checked", "muted"], ["tried", "ansi6"], ["verified", "ansi3"], ["done", "ansi2"], ["other", "dim"]];
+// kitdeck: a task counts as recent for a week after its last record.
+const KD_RECENT = 7 * 86400;
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -156,10 +156,9 @@ export class SpaceList {
           const r = await exec(home() + "/.cargo/bin/kitdeck", ["--json", "-C", cwd], { timeout: 20000 });
           if (r.code !== 0) continue;
           const j = JSON.parse(r.stdout);
-          if (!j.repo.devkit && !j.tasks.length) continue;
-          const stages = {};
-          for (const x of j.tasks) stages[x.stage] = (stages[x.stage] || 0) + 1;
-          next[s.id] = { ok: j.setup.filter((c) => c.ok).length, n: j.setup.length, tasks: j.tasks.length, up: j.services.filter((v) => v.up).length, svc: j.services.length, stages };
+          if (!j.repo.devkit) continue;
+          const since = Date.now() / 1000 - KD_RECENT;
+          next[s.id] = { ok: j.setup.filter((c) => c.ok).length, n: j.setup.length, recent: j.tasks.filter((x) => x.updated >= since).length, up: j.services.filter((v) => v.up).length, svc: j.services.length };
         } catch { /* not a repo, or no kitdeck CLI */ }
       }
       this.kd = next;
@@ -167,12 +166,10 @@ export class SpaceList {
     });
   }
 
-  // kitdeck: "세팅 8/9 · 분석 46 · ▲2" and the stage bar under a space's name.
+  // kitdeck: "세팅 8/9 · 이번 주 작업 3 · ▲2" under a space's name.
   kdLine(k, t) {
-    const meta = "세팅 " + k.ok + "/" + k.n + " · 분석 " + k.tasks + (k.svc ? " · ▲" + k.up : "");
-    const bar = h_flex().h(3).gap(2).mt(4).w_full();
-    if (k.tasks) for (const [st, c] of KD_STAGES) { const n = k.stages[st] || 0; if (n) bar.child(div().h(3).rounded(2).flex_grow(n).flex_basis(0).min_w(2).bg(t[c] || t.dim)); }
-    return v_flex().pl(24).pr(2).child(div().truncate().text_size(11).text_color(t.dim).child(meta)).when(k.tasks > 0, (el) => el.child(bar));
+    const meta = "세팅 " + k.ok + "/" + k.n + (k.recent ? " · 이번 주 작업 " + k.recent : "") + (k.svc ? " · ▲" + k.up : "");
+    return v_flex().pl(24).pr(2).child(div().truncate().text_size(11).text_color(t.dim).child(meta));
   }
 
   save(key, value) {
@@ -570,7 +567,7 @@ export class SpaceList {
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .h(this.kd?.[w.id] ? (this.kd[w.id].tasks ? 54 : 46) : tree ? 28 : 30)
+      .h(this.kd?.[w.id] ? 46 : tree ? 28 : 30)
       .flex_none()
       .justify_center()
       .rounded(7)
