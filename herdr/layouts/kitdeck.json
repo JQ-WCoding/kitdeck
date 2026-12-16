@@ -367,9 +367,7 @@
               "resizable": true,
               "divider": {
                 "width": 2,
-                "color": "#00000000",
-                "hover": "accent",
-                "active": "accent"
+                "color": "#00000000"
               },
               "children": [
                 {

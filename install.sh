@@ -7,10 +7,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 herdr="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 
 [ -d "$herdr" ] || { echo "Herdr's folder $herdr is missing: install Herdr and open it once."; exit 1; }
-command -v cargo >/dev/null 2>&1 || { echo "cargo is missing: install Rust from https://rustup.rs"; exit 1; }
-
 echo "1/3 kitdeck CLI"
-cargo install --locked --force --path "$here/cli"
+if command -v cargo >/dev/null 2>&1; then
+  cargo install --locked --force --path "$here/cli"
+else
+  echo "cargo not found: skipped. The kitdeck panel offers to download the CLI (kitdeck CLI 받기)."
+fi
 
 echo "2/3 Herdr mods, themes, layout"
 mkdir -p "$herdr/mods" "$herdr/themes" "$herdr/layouts"

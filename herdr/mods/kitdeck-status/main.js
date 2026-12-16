@@ -3,7 +3,16 @@
 // other sessions work or wait, and whether devkit's status link is on (devkit 0.20.2+).
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { exec, readTextFile, focused, panes, agents, theme, home, window as win } from "herdr";
+import { exec, readTextFile, focused, panes, agents, theme, home, appHome, window as win } from "herdr";
+import { exists } from "fs/promises";
+
+// The kitdeck CLI: a cargo install, else the copy the kitdeck panel downloads into Herdr's folder (bin/).
+async function findCli() {
+  const exe = win()?.platform === "windows" ? ".exe" : "";
+  for (const p of [home() + "/.cargo/bin/kitdeck" + exe, appHome() + "/bin/kitdeck" + exe]) if (await exists(p)) return p;
+  return null;
+}
+
 
 const MIN = [0, 20, 2];
 const WORD = { working: "작업 중", blocked: "입력 기다림", done: "완료", idle: "쉬는 중" };
@@ -20,7 +29,7 @@ export default class KitdeckStatus extends View {
   }
   loadDevkit(cx) {
     cx.spawn(async (cx) => {
-      try { const r = await exec(home() + "/.cargo/bin/kitdeck" + (win()?.platform === "windows" ? ".exe" : ""), ["--plugin"]); this.devkit = r.code === 0 ? JSON.parse(r.stdout)?.version ?? null : null; }
+      try { const cli = await findCli(); if (!cli) { this.devkit = null; cx.notify(); return; } const r = await exec(cli, ["--plugin"]); this.devkit = r.code === 0 ? JSON.parse(r.stdout)?.version ?? null : null; }
       catch (_e) { this.devkit = null; }
       cx.notify();
     });

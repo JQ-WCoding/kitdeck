@@ -8,11 +8,13 @@ $here = $PSScriptRoot
 $herdr = if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } else { Join-Path $HOME ".config\herdr-app" }
 
 if (-not (Test-Path $herdr)) { Write-Host "Herdr's folder $herdr is missing: install Herdr and open it once."; exit 1 }
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { Write-Host "cargo is missing: install Rust from https://rustup.rs"; exit 1 }
-
 Write-Host "1/3 kitdeck CLI"
-cargo install --locked --force --path (Join-Path $here "cli")
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (Get-Command cargo -ErrorAction SilentlyContinue) {
+  cargo install --locked --force --path (Join-Path $here "cli")
+  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} else {
+  Write-Host "cargo not found: skipped. The kitdeck panel offers to download the CLI."
+}
 
 Write-Host "2/3 Herdr mods, themes, layout"
 foreach ($d in "mods", "themes", "layouts") { New-Item -ItemType Directory -Force -Path (Join-Path $herdr $d) | Out-Null }

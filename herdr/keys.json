@@ -1,0 +1,10 @@
+{
+  "layout:kitdeck": {
+    "cmd-alt-b": {
+      "command": "layout.toggle",
+      "args": {
+        "id": "kitdeck-card"
+      }
+    }
+  }
+}

@@ -1,0 +1,55 @@
+name: release
+# Builds the kitdeck CLI for each platform and attaches it to the GitHub Release of the tag.
+# The panel's "kitdeck CLI 받기" button downloads releases/latest/download/<name>, so the names carry no version.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "An existing tag to build (again)"
+        required: true
+permissions:
+  contents: write
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --title "kitdeck ${TAG#v}" --generate-notes --latest
+  build:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: macos-latest
+            target: x86_64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: .exe
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked -p kitdeck --target ${{ matrix.target }}
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="kitdeck-${{ matrix.target }}${{ matrix.ext }}"
+          cp "target/${{ matrix.target }}/release/kitdeck${{ matrix.ext }}" "$name"
+          gh release upload "$TAG" "$name" -R "$GITHUB_REPOSITORY" --clobber

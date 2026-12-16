@@ -5,11 +5,27 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView, v_resizable, resizable_panel } from "gpui-base";
-import { exec, hc, readTextFile, focused, panes, run, openOverlay, closeOverlay, notify, theme, settings, home, props, window as win } from "herdr";
+import { exec, hc, readTextFile, focused, panes, run, openOverlay, closeOverlay, notify, theme, settings, home, appHome, checking, props, window as win } from "herdr";
+import { exists, mkdir, unlink } from "fs/promises";
+import { arch } from "os";
 import * as M from "./model.js";
 
 const WIN = () => win()?.platform === "windows";
-const KD = () => home() + "/.cargo/bin/kitdeck" + (WIN() ? ".exe" : "");
+// The kitdeck CLI: a cargo install (developers), else the copy the panel downloads into Herdr's folder.
+const REPO = "JQ-WCoding/kitdeck";
+const EXE = () => (WIN() ? ".exe" : "");
+const CLI_DIR = () => appHome() + "/bin";
+async function findCli() {
+  for (const p of [home() + "/.cargo/bin/kitdeck" + EXE(), CLI_DIR() + "/kitdeck" + EXE()]) if (await exists(p)) return p;
+  return null;
+}
+// The release asset for this machine (names carry no version: releases/latest/download/<name>).
+function cliAsset() {
+  const p = win()?.platform;
+  if (p === "windows") return "kitdeck-x86_64-pc-windows-msvc.exe";
+  if (p === "linux") return "kitdeck-x86_64-unknown-linux-gnu";
+  return "kitdeck-" + (/arm|aarch/.test(arch()) ? "aarch64" : "x86_64") + "-apple-darwin";
+}
 const ICON = (n) => "mods/kitdeck/icons/" + n + ".svg";
 const FOLD_KEY = "kd.fold";
 
@@ -27,6 +43,7 @@ export default class Kitdeck extends View {
   init(_props, cx) {
     if (props()?.bar) return this.initBar(cx);
     if (props()?.view) { this.texts = {}; return; }
+    this.cli = null; this.missing = false; this.fetching = false; this.fetchErr = null;
     this.snap = null; this.err = null; this.plugin = undefined; this.cwd = null; this.loading = false;
     this.tab = "overview"; this.tabs = {}; this.tabRoot = null; this.sel = {}; this.filter = ""; this.texts = {}; this.arm = null;
     try { this.fold = JSON.parse(localStorage.getItem(FOLD_KEY) || "{}"); } catch (_e) { this.fold = {}; }
@@ -55,7 +72,10 @@ export default class Kitdeck extends View {
     this.loading = true;
     cx.spawn(async (cx) => {
       try {
-        const r = await exec(KD(), ["--json", "-C", cwd], { timeout: 30000 });
+        const kd = await this.kd();
+        this.missing = !kd;
+        if (!kd) { this.loading = false; cx.notify(); return; }
+        const r = await exec(kd, ["--json", "-C", cwd], { timeout: 30000 });
         if (r.code === 0) { const s = JSON.parse(r.stdout); this.cwd = cwd; this.snap = s; this.err = null; this.openTab(s); }
         else { this.cwd = cwd; this.err = (r.stderr || r.stdout).split("\n")[0]; }
       } catch (e) { this.err = String(e); }
@@ -75,7 +95,7 @@ export default class Kitdeck extends View {
   }
   loadPlugin(cx) {
     cx.spawn(async (cx) => {
-      try { const r = await exec(KD(), ["--plugin"]); this.plugin = r.code === 0 ? JSON.parse(r.stdout) : null; } catch (_e) { this.plugin = null; }
+      try { const kd = await this.kd(); if (!kd) return; const r = await exec(kd, ["--plugin"]); this.plugin = r.code === 0 ? JSON.parse(r.stdout) : null; } catch (_e) { this.plugin = null; }
       cx.notify();
     });
   }
@@ -95,6 +115,43 @@ export default class Kitdeck extends View {
     return have ? have.text : null;
   }
   root() { return this.snap ? this.snap.repo.root : null; }
+  async kd() { if (!this.cli) this.cli = await findCli(); return this.cli; }
+  // Downloads the CLI from the latest GitHub release into Herdr's folder (bin/), then reloads.
+  fetchCli(cx) {
+    if (this.fetching || checking()) return;
+    this.fetching = true; this.fetchErr = null; cx.notify();
+    const dest = CLI_DIR() + "/kitdeck" + EXE(), asset = cliAsset();
+    const tryExec = (cmd, args) => exec(cmd, args, { timeout: 180000 }).catch((e) => ({ code: -1, stdout: "", stderr: String(e) }));
+    cx.spawn(async (cx) => {
+      try {
+        await mkdir(CLI_DIR(), { recursive: true });
+        let r = await tryExec("curl", ["-fsSL", "--retry", "2", "-o", dest, "https://github.com/" + REPO + "/releases/latest/download/" + asset]);
+        // A private repo's release needs a signed-in gh.
+        if (r.code !== 0) { const g = await tryExec("gh", ["release", "download", "-R", REPO, "-p", asset, "-O", dest, "--clobber"]); if (g.code === 0) r = g; }
+        if (r.code !== 0) throw new Error("받지 못했습니다: " + ((r.stderr || r.stdout).trim().split("\n").pop() || asset));
+        if (!WIN()) await tryExec("chmod", ["+x", dest]);
+        const v = await tryExec(dest, ["--version"]);
+        if (v.code !== 0) throw new Error("받은 파일이 실행되지 않습니다: " + (v.stderr || "").trim().split("\n")[0]);
+        this.cli = dest; this.missing = false;
+        notify({ title: "kitdeck CLI", body: dest, level: "success" });
+        this.loadPlugin(cx);
+        this.load(this.where() || this.cwd, cx);
+      } catch (e) {
+        this.fetchErr = e.message || String(e);
+        if (await exists(dest).catch(() => false)) await unlink(dest).catch(() => {});
+      }
+      this.fetching = false;
+      cx.notify();
+    });
+  }
+  renderMissing(t) {
+    return v_flex().id("kitdeck").size_full().p(24).gap(12).items_center().justify_center().text_color(t.foreground)
+      .child(icon("download", 22, t.muted))
+      .child(div().text_size(14).font_semibold().child("kitdeck CLI가 필요합니다"))
+      .child(div().max_w(320).text_size(12).text_color(t.muted).child("패널이 저장소의 devkit 상태를 읽는 작은 프로그램입니다. GitHub Release에서 이 컴퓨터에 맞는 파일을 받아 Herdr 폴더(bin/)에 둡니다."))
+      .child(this.button(t, "kd-get", h_flex().gap(6).items_center().child(icon("download", 13, t.accent_foreground)).child(this.fetching ? "받는 중…" : "kitdeck CLI 받기"), (_e, cx) => this.fetchCli(cx), "primary"))
+      .when(!!this.fetchErr, (e) => e.child(div().max_w(320).text_size(11).text_color(col(t, "ansi1")).child(this.fetchErr)));
+  }
   list() { return M.items(this.snap, this.plugin, this.tab, { fold: this.fold, filter: this.filter }); }
   visible(its) { return its.filter((i) => !i.hidden && !this.fold["g|" + this.tab + "|" + i.group]); }
   selKey() { return this.sel[this.root() + "|" + this.tab]; }
@@ -149,7 +206,8 @@ export default class Kitdeck extends View {
     const root = this.root();
     cx.spawn(async (cx) => {
       const args = ["-C", root]; ids.forEach((id) => args.push("--archive", id));
-      const r = await exec(KD(), args);
+      const kd = await this.kd(); if (!kd) return;
+      const r = await exec(kd, args);
       notify({ title: r.code === 0 ? "보관함으로 옮김: " + ids.length : "보관 실패", body: r.code === 0 ? ".devkit/archive" : r.stderr, level: r.code === 0 ? "success" : "error" });
       this.load(this.cwd, cx);
     });
@@ -163,7 +221,8 @@ export default class Kitdeck extends View {
   purge(cx) {
     const root = this.root();
     cx.spawn(async (cx) => {
-      const r = await exec(KD(), ["-C", root, "--purge-archive"]);
+      const kd = await this.kd(); if (!kd) return;
+      const r = await exec(kd, ["-C", root, "--purge-archive"]);
       notify({ title: r.code === 0 ? "보관함 비움: " + r.stdout.trim() : "보관함 비우기 실패", body: r.code === 0 ? ".devkit/archive 삭제" : r.stderr, level: r.code === 0 ? "success" : "error" });
       this.load(this.cwd, cx);
     });
@@ -464,6 +523,7 @@ export default class Kitdeck extends View {
     if (props()?.bar) return this.renderBar(cx);
     if (props()?.view) return this.renderView(cx);
     const t = theme();
+    if (this.missing) return this.renderMissing(t);
     const its = this.list(), cur = this.current();
     return v_flex().id("kitdeck").size_full().min_h(0).text_color(t.foreground)
       .child(this.renderTop(t))

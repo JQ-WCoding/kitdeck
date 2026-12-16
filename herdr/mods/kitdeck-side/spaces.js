@@ -6,7 +6,15 @@
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, home } from "herdr";
+import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions, home, appHome } from "herdr";
+import { exists } from "fs/promises";
+
+// The kitdeck CLI: a cargo install, else the copy the kitdeck panel downloads into Herdr's folder (bin/).
+async function findCli() {
+  const exe = window()?.platform === "windows" ? ".exe" : "";
+  for (const p of [home() + "/.cargo/bin/kitdeck" + exe, appHome() + "/bin/kitdeck" + exe]) if (await exists(p)) return p;
+  return null;
+}
 
 // kitdeck: a task counts as recent for a week after its last record.
 const KD_RECENT = 7 * 86400;
@@ -149,11 +157,12 @@ export class SpaceList {
     const list = spaces().filter((s) => !s.machine);
     cx.spawn(async (cx) => {
       const next = {};
-      for (const s of list) {
+      const cli = await findCli();
+      for (const s of cli ? list : []) {
         const cwd = place(s, ps);
         if (!cwd) continue;
         try {
-          const r = await exec(home() + "/.cargo/bin/kitdeck" + (window()?.platform === "windows" ? ".exe" : ""), ["--json", "-C", cwd], { timeout: 20000 });
+          const r = await exec(cli, ["--json", "-C", cwd], { timeout: 20000 });
           if (r.code !== 0) continue;
           const j = JSON.parse(r.stdout);
           if (!j.repo.devkit) continue;

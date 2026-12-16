@@ -1,6 +1,6 @@
 # kitdeck
 
-A [devkit](https://github.com/JQ-WCoding/devkit) panel for the Herdr terminal workspace. Herdr runs the terminals and Claude Code sessions; kitdeck adds each repo's devkit state beside them.
+A Herdr plugin (layout and mods) for repos that use [devkit](https://github.com/JQ-WCoding/devkit). It does not set anything up by itself or show anyone's setup: it ties into devkit through the repo's own files, linking the router doc and rule docs to each other by path (backlinks), and uses devkit's skills as they are, so you can check where a repo stands beside the Claude Code sessions Herdr runs.
 
 - **Right panel** (`herdr/mods/kitdeck`): Overview (what is happening and what needs a look), Rules, Skills, Work records (each `.devkit/work` task as a record: what ran last and what it said, newest first by week; no stages), Run (worktrees, run-app services and live logs), Setup (the router doc and docs/rules that `/devkit:setup` makes, and devkit itself, are the score; checks, run-app, peer review and the rest are listed as made by their skill on first use, not as gaps). A project opens on Setup while devkit or the repo's setup has gaps (where a newcomer starts), else on Overview; after that it keeps the tab you last picked there. Drag its left edge to resize; **전체 보기** on a rules, skill or work doc opens it in a large popup; fold it with the button in its header, **devkit** in the tab bar or **⌥⌘B**.
 - **Sidebar** (`herdr/mods/kitdeck-side`): Herdr's Spaces and Agents lists, plus a devkit repo's setup score, tasks touched this week and running services under each space.
@@ -16,7 +16,9 @@ The panel does not track tasks to "done": people end a Claude session without cl
 
 ## Install
 
-Needs Herdr (opened once), Rust (`cargo`) and Claude Code. macOS and Linux:
+From Herdr: ask Herdr's agent to add the layout from this repo's `herdr/` folder (or from herdr.dev/layouts once it is listed); `herdr/RECIPE.md` says what it runs and reads. When the panel opens without the CLI it shows **kitdeck CLI 받기**, which downloads the build for your machine from the latest GitHub release (`releases/latest/download/kitdeck-<target>`) into Herdr's folder (`bin/`). No Rust needed.
+
+From a clone, with the scripts below. They need Herdr (opened once) and Claude Code; with Rust (`cargo`) they build the CLI, without it the panel offers the download. macOS and Linux:
 
 ```bash
 git clone <this repo> && cd kitdeck
@@ -30,7 +32,7 @@ git clone <this repo>; cd kitdeck
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-It installs the CLI to `~/.cargo/bin/kitdeck`, copies the mods, themes and layout into `~/.config/herdr-app` (`HERDR_APP_HOME` overrides), installs the devkit plugin when it is missing (`claude plugin install devkit --marketplace JQ-WCoding/devkit`) adds ⌥⌘B to `keys.json` and switches Herdr to the `kitdeck` layout. On Windows the CLI is `kitdeck.exe` and the fold key is Ctrl+Alt+B (Win+Alt+B is Windows 11's HDR toggle). Other layouts stay; switch with **⌘⇧L**. Run it again after pulling to update; it overwrites the kitdeck mods, themes and layout.
+It installs the CLI to `~/.cargo/bin/kitdeck` (when `cargo` is there), copies the mods, themes and layout into `~/.config/herdr-app` (`HERDR_APP_HOME` overrides), installs the devkit plugin when it is missing (`claude plugin install devkit --marketplace JQ-WCoding/devkit`) adds ⌥⌘B to `keys.json` and switches Herdr to the `kitdeck` layout. On Windows the CLI is `kitdeck.exe` and the fold key is Ctrl+Alt+B (Win+Alt+B is Windows 11's HDR toggle). Other layouts stay; switch with **⌘⇧L**. Run it again after pulling to update; it overwrites the kitdeck mods, themes and layout.
 
 ## Develop
 
@@ -41,5 +43,7 @@ cargo fmt --all --check
 cargo clippy -p kitdeck-core -p kitdeck --all-targets -- -D warnings
 cargo test
 ```
+
+Releases: push a `v*` tag (matching `Cargo.toml`) and `.github/workflows/release.yml` builds the CLI for macOS (arm64, x86_64), Windows (x86_64) and Linux (x86_64) and attaches them to that release.
 
 `kitdeck-side` and `kitdeck-tabs` are adapted from Herdr's shipped `sheet-side` and `sheet-tabs` mods (Apache-2.0).
