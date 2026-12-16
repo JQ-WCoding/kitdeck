@@ -125,7 +125,10 @@
     sessions.forEach(function (x) { x.el.classList.toggle('focus', !!tb && x.uid === tb.focus); });
     var box = document.getElementById('tpop');
     box.hidden = !pop;
-    if (pop && pop.el.parentNode !== box.querySelector('.pb')) box.querySelector('.pb').appendChild(pop.el);
+    // The popup box holds only this project's popup; another project's waits outside the document.
+    var pb = box.querySelector('.pb');
+    Array.prototype.slice.call(pb.children).forEach(function (c) { if (!pop || c !== pop.el) pb.removeChild(c); });
+    if (pop && pop.el.parentNode !== pb) pb.appendChild(pop.el);
   }
 
   // opts: {into: tab, beside: uid, dir} to split; {popup: {done: 'exit' | 'idle'}} for an action run.
@@ -158,7 +161,7 @@
     }
     term.open(inner);
     hangul(term);
-    el.addEventListener('mousedown', function () { if (!s.popup) { var x = tabOf(s); if (x && x.focus !== s.uid) { x.focus = s.uid; paint(); render(); } } });
+    el.addEventListener('mousedown', function () { if (!s.popup) { var x = tabOf(s); if (x && x.focus !== s.uid) { x.focus = s.uid; paint(); render(); onChange(); } } });
     show(s);
     try { fit.fit(); } catch (e) { /* first layout */ }
     var ch = new T.core.Channel();
