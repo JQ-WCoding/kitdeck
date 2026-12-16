@@ -8,7 +8,8 @@ import { v_flex, h_flex, InputState, Input, TextView, v_resizable, resizable_pan
 import { exec, hc, readTextFile, focused, panes, run, openOverlay, closeOverlay, notify, theme, settings, home, props, window as win } from "herdr";
 import * as M from "./model.js";
 
-const KD = () => home() + "/.cargo/bin/kitdeck";
+const WIN = () => win()?.platform === "windows";
+const KD = () => home() + "/.cargo/bin/kitdeck" + (WIN() ? ".exe" : "");
 const ICON = (n) => "mods/kitdeck/icons/" + n + ".svg";
 const FOLD_KEY = "kd.fold";
 
@@ -18,7 +19,9 @@ function alpha(c, a) { return /^#[0-9a-f]{6}$/i.test(c) ? c + Math.round(a * 255
 function icon(n, size, color) { return svg(ICON(n)).size(size || 14).flex_none().text_color(color); }
 function stop(_e, cx) { cx.stop_propagation(); }
 // A failed shell run stays open so its output can be read (the window closes when its terminal ends).
-const keepOnFail = (cmd) => ["sh", "-c", cmd + '; c=$?; if [ $c -ne 0 ]; then printf "\\n[exit %s] FAIL - ✕ 로 닫으세요\\n" $c; exec sleep 86400; fi'];
+const keepOnFail = (cmd) => WIN()
+  ? ["cmd", "/d", "/c", cmd + " || (echo. & echo FAIL - ✕ 로 닫으세요 & pause >nul)"]
+  : ["sh", "-c", cmd + '; c=$?; if [ $c -ne 0 ]; then printf "\\n[exit %s] FAIL - ✕ 로 닫으세요\\n" $c; exec sleep 86400; fi'];
 
 export default class Kitdeck extends View {
   init(_props, cx) {
@@ -136,13 +139,11 @@ export default class Kitdeck extends View {
       notify({ title: "Claude 세션을 열었습니다", body: "Claude가 뜨면 버튼을 한 번 더 누르세요", level: "info" });
       return;
     }
-    cx.spawn(async () => {
-      const old = await exec("pbpaste", []);
-      await exec("sh", ["-c", 'printf %s "$1" | pbcopy', "sh", text]);
-      run("pane.focus", { pane: p.pane });
-      run("terminal.paste");
-      exec("sh", ["-c", 'sleep 1.5; printf %s "$1" | pbcopy', "sh", old.stdout]);
-    });
+    const old = cx.read_from_clipboard();
+    cx.write_to_clipboard(text);
+    run("pane.focus", { pane: p.pane });
+    run("terminal.paste");
+    cx.timer.after(1500, (cx) => cx.write_to_clipboard(old ?? ""));
   }
   archive(ids, cx) {
     const root = this.root();
@@ -195,7 +196,7 @@ export default class Kitdeck extends View {
     const top = v_flex().gap(6).px(14).pt(12).pb(10).border_b_1().border_color(t.border)
       .child(h_flex().items_baseline().gap(6).child(div().text_size(18).text_color(t.dim).child("devkit /")).child(div().flex_1().min_w(0).text_size(18).font_semibold().text_color(t.foreground).truncate().child(root ? M.base(root) : "—"))
         .child(h_flex().id("kd-fold").self_center().size(26).flex_none().items_center().justify_center().rounded(6).text_color(t.dim)
-          .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("패널 접기 (⌥⌘B)")
+          .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("패널 접기 (" + (WIN() ? "Ctrl+Alt+B" : "⌥⌘B") + ")")
           .on_click(() => run("layout.hide", { id: "kitdeck-card" })).child(icon("panel-right", 15, t.dim))))
       .child(div().text_size(12).text_color(t.dim).font_family(settings().font_family ?? "Menlo").truncate().child(root || "터미널을 하나 선택하세요"));
     if (s) {

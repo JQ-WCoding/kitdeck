@@ -375,7 +375,7 @@ export default class Tabs extends View {
         .when(Boolean(findNode(root, "kitdeck-card")), el => {
           const on = !findNode(root, "kitdeck-card").hidden;
           return el.child(h_flex().id("panel-kitdeck").h(28).px(9).gap(6).flex_none().items_center().rounded(7)
-            .accessibility_label("devkit").when(!panelLabels, e => e.tooltip("devkit 패널 (⌥⌘B)"))
+            .accessibility_label("devkit").when(!panelLabels, e => e.tooltip("devkit 패널 (" + (window()?.platform === "windows" ? "Ctrl+Alt+B" : "⌥⌘B") + ")"))
             .text_size(12.5).when(on, e => e.bg(t.selected)).text_color(on ? t.foreground : t.muted)
             .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
             .on_click(() => run("layout.toggle", { id: "kitdeck-card" }))

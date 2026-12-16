@@ -20,7 +20,7 @@ export default class KitdeckStatus extends View {
   }
   loadDevkit(cx) {
     cx.spawn(async (cx) => {
-      try { const r = await exec(home() + "/.cargo/bin/kitdeck", ["--plugin"]); this.devkit = r.code === 0 ? JSON.parse(r.stdout)?.version ?? null : null; }
+      try { const r = await exec(home() + "/.cargo/bin/kitdeck" + (win()?.platform === "windows" ? ".exe" : ""), ["--plugin"]); this.devkit = r.code === 0 ? JSON.parse(r.stdout)?.version ?? null : null; }
       catch (_e) { this.devkit = null; }
       cx.notify();
     });

@@ -153,7 +153,7 @@ export class SpaceList {
         const cwd = place(s, ps);
         if (!cwd) continue;
         try {
-          const r = await exec(home() + "/.cargo/bin/kitdeck", ["--json", "-C", cwd], { timeout: 20000 });
+          const r = await exec(home() + "/.cargo/bin/kitdeck" + (window()?.platform === "windows" ? ".exe" : ""), ["--json", "-C", cwd], { timeout: 20000 });
           if (r.code !== 0) continue;
           const j = JSON.parse(r.stdout);
           if (!j.repo.devkit) continue;

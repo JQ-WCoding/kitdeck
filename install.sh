@@ -4,7 +4,7 @@
 # Run again to update; it overwrites the kitdeck mods, themes and layout in Herdr's folder.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-herdr="${HERDR_HOME:-$HOME/.config/herdr-app}"
+herdr="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 
 [ -d "$herdr" ] || { echo "Herdr's folder $herdr is missing: install Herdr and open it once."; exit 1; }
 command -v cargo >/dev/null 2>&1 || { echo "cargo is missing: install Rust from https://rustup.rs"; exit 1; }

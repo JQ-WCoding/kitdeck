@@ -16,14 +16,21 @@ The panel does not track tasks to "done": people end a Claude session without cl
 
 ## Install
 
-Needs Herdr (opened once), Rust (`cargo`) and Claude Code. macOS.
+Needs Herdr (opened once), Rust (`cargo`) and Claude Code. macOS and Linux:
 
 ```bash
 git clone <this repo> && cd kitdeck
 ./install.sh
 ```
 
-It installs the CLI to `~/.cargo/bin/kitdeck`, copies the mods, themes and layout into `~/.config/herdr-app` (`HERDR_HOME` overrides), installs the devkit plugin when it is missing (`claude plugin install devkit --marketplace JQ-WCoding/devkit`) adds ⌥⌘B to `keys.json` and switches Herdr to the `kitdeck` layout. Other layouts stay; switch with **⌘⇧L**. Run it again after pulling to update; it overwrites the kitdeck mods, themes and layout.
+Windows (PowerShell; not yet tried on a Windows machine):
+
+```powershell
+git clone <this repo>; cd kitdeck
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+It installs the CLI to `~/.cargo/bin/kitdeck`, copies the mods, themes and layout into `~/.config/herdr-app` (`HERDR_APP_HOME` overrides), installs the devkit plugin when it is missing (`claude plugin install devkit --marketplace JQ-WCoding/devkit`) adds ⌥⌘B to `keys.json` and switches Herdr to the `kitdeck` layout. On Windows the CLI is `kitdeck.exe` and the fold key is Ctrl+Alt+B (Win+Alt+B is Windows 11's HDR toggle). Other layouts stay; switch with **⌘⇧L**. Run it again after pulling to update; it overwrites the kitdeck mods, themes and layout.
 
 ## Develop
 
