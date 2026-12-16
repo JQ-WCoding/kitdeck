@@ -23,7 +23,15 @@
     other: [t('other', '기타'), 'var(--gray)']
   };
   var VERD = { PASS: 'var(--green)', FAIL: 'var(--red)', PARTIAL: 'var(--yellow)' };
+  // devkit itself is installed through Claude Code's plugin CLI, typed into a shell tab the user watches.
+  var MIN_DEVKIT = '0.20.0';
+  var DEVKIT_CMD = {
+    install: 'claude plugin install devkit --marketplace JQ-WCoding/devkit',
+    update: 'claude plugin marketplace update devkit; claude plugin update devkit@devkit'
+  };
   var CHECK = {
+    devkit_install: [t('devkit plugin', 'devkit 플러그인'), DEVKIT_CMD.install],
+    devkit_update: [t('devkit plugin ', 'devkit 플러그인 ') + MIN_DEVKIT + '+', DEVKIT_CMD.update],
     router: [t('Router doc', '라우터 문서'), '/devkit:setup'],
     rules: [t('Rules (docs/rules)', '규칙 (docs/rules)'), '/devkit:setup'],
     checks: [t('Lint · test commands', '린트·테스트 명령'), t('/devkit:check asks for them once and writes .devkit/checks.md', '/devkit:check 첫 실행 때 한 번 확인받아 .devkit/checks.md 에 적습니다')],
@@ -63,6 +71,17 @@
   var HIDDEN_SKILLS = ['using-devkit'];
   var PLUGIN = null;
   function loadPlugin() { return invoke('devkit_plugin').then(function (p) { PLUGIN = p; render(); }, function () {}); }
+  function older(a, b) {
+    var x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+    for (var i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); }
+    return false;
+  }
+  function devkitNeed() { return !PLUGIN ? 'install' : older(PLUGIN.version, MIN_DEVKIT) ? 'update' : null; }
+  // The repo's setup checks, led by a devkit row when the plugin is missing or too old.
+  function setupRows(s) {
+    var need = devkitNeed();
+    return (need ? [{ id: 'devkit_' + need, ok: false, detail: need === 'install' ? t('not installed', '설치 안 됨') : PLUGIN.version + ' < ' + MIN_DEVKIT }] : []).concat(s.setup);
+  }
   function runBtn(cmd, label) {
     return '<button class="runbtn" data-run="' + esc(cmd) + '" title="' + esc(t('Type into Claude: ', 'Claude에 입력: ') + cmd) + '">' + ic('play', 's') + (label ? '<span>' + esc(label) + '</span>' : '') + '</button>';
   }
@@ -201,7 +220,7 @@
           '<div class="side">' + (v.port ? ':' + v.port : '') + '</div>' });
       });
     } else {
-      s.setup.forEach(function (c) {
+      setupRows(s).forEach(function (c) {
         var lab = (CHECK[c.id] || [c.id])[0];
         if (!keep(lab)) return;
         out.push({ key: 'c:' + c.id, kind: 'chk', d: c, group: 'chk', html: '<span style="color:' + (c.ok ? 'var(--green)' : 'var(--dim)') + ';width:14px">' + (c.ok ? '✓' : '○') + '</span>' +
@@ -234,9 +253,9 @@
       if (!v.up) return;
       row('ov_now', 'run', 's:' + v.instance + '/' + v.name, 'var(--green)', esc(v.instance + '/' + v.name), t('running', '실행 중'), v.port ? ':' + v.port : '');
     });
-    s.setup.forEach(function (c) {
+    setupRows(s).forEach(function (c) {
       if (c.ok) return;
-      row('ov_look', 'setup', 'c:' + c.id, 'var(--yellow)', esc((CHECK[c.id] || [c.id])[0]), t('not set up yet', '아직 세팅 안 됨'));
+      row('ov_look', 'setup', 'c:' + c.id, 'var(--yellow)', esc((CHECK[c.id] || [c.id])[0]), c.id.indexOf('devkit_') === 0 ? esc(c.detail) : t('not set up yet', '아직 세팅 안 됨'));
     });
     // only recent analyses (7 days), newest first, at most 5; the Analyses tab has the rest
     var weekAgo = Date.now() / 1000 - 7 * 86400, picked = 0;
@@ -416,7 +435,10 @@
   }
   function renderActions(s) {
     var a = el('actions'), html = '';
-    if (s && S.tab === 'setup') {
+    if (s && S.tab === 'setup' && devkitNeed()) {
+      var need = devkitNeed();
+      html += '<button class="act" data-devkit="' + need + '" title="' + esc(t('New shell: ', '새 셸: ') + DEVKIT_CMD[need]) + '">' + ic('download', 's') + '<span class="al">' + (need === 'install' ? t('Install devkit', 'devkit 설치') : t('Update devkit', 'devkit 업데이트')) + '</span></button>';
+    } else if (s && S.tab === 'setup') {
       html += actBtn('/devkit:setup', s.setup.every(function (c) { return c.ok; }) ? t('Review setup', '세팅 다시 보기') : t('Set up what is missing', '빠진 세팅 채우기'), 'settings');
     } else if (s && S.tab === 'rules') {
       html += '<div class="legend">' + loadBadge('always') + t('loaded at start', '시작 때 읽힘') + loadBadge('demand') + t('opened when needed', '필요할 때 열림') + loadBadge('none') + t('likely never read', '읽히지 않을 수 있음') + '</div>';
@@ -609,13 +631,17 @@
     if (pr) select(pr.getAttribute('data-path'));
   });
   document.addEventListener('click', function (e) {
-    var b = e.target.closest && e.target.closest('[data-act],[data-archive],[data-archive-old]');
+    var b = e.target.closest && e.target.closest('[data-act],[data-devkit],[data-archive],[data-archive-old]');
     if (!b || !S.cur) return;
     e.preventDefault(); e.stopPropagation();
     if (b.hasAttribute('data-act')) {
       var cmd = b.getAttribute('data-act');
       window.kitTerm.open(S.cur, S.cur, "claude '" + cmd.replace(/'/g, '') + "'", cmd.replace('/devkit:', ''));
       toast(t('New session: ', '새 세션: ') + cmd); renderSide(); return;
+    }
+    if (b.hasAttribute('data-devkit')) {
+      window.kitTerm.shell(S.cur, DEVKIT_CMD[b.getAttribute('data-devkit')], 'devkit');
+      toast(t('Restart open Claude sessions to use it', '설치가 끝나면 열린 Claude 세션을 다시 시작하세요')); renderSide(); return;
     }
     if (b.hasAttribute('data-archive')) {
       var id = b.getAttribute('data-archive');
@@ -882,6 +908,6 @@
     render();
     S.projects.forEach(function (p) { refresh(p.path, true); });
   });
-  setInterval(function () { if (S.cur) refresh(S.cur, false); }, 2000);
+  setInterval(function () { if (S.cur) refresh(S.cur, false); if (devkitNeed()) loadPlugin(); }, 2000);
   setInterval(function () { S.projects.forEach(function (p) { if (p.path !== S.cur) refresh(p.path, false); }); }, 30000);
 })();

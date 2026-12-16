@@ -11,7 +11,7 @@ for (const f of ['@xterm/xterm/lib/xterm.js', '@xterm/xterm/css/xterm.css', '@xt
 copyFileSync(nm('geist/dist/fonts/geist-mono/GeistMono-Variable.woff2'), new URL('fonts/GeistMono-Variable.woff2', out));
 
 const ICONS = ['sparkles', 'terminal', 'panel-right', 'maximize-2', 'minimize-2', 'x', 'play', 'folder-plus', 'git-branch',
-  'palette', 'refresh-cw', 'circle-check', 'circle', 'file-text', 'book-open', 'bot', 'zap', 'server', 'list-checks', 'wand-sparkles', 'settings', 'chevron-right', 'panel-left', 'panel-left-close', 'languages', 'sun-moon', 'activity'];
+  'palette', 'refresh-cw', 'circle-check', 'circle', 'file-text', 'book-open', 'bot', 'zap', 'server', 'list-checks', 'wand-sparkles', 'settings', 'chevron-right', 'panel-left', 'panel-left-close', 'languages', 'sun-moon', 'activity', 'download'];
 const icons = {};
 for (const name of ICONS) {
   const svg = readFileSync(nm('lucide-static/icons/' + name + '.svg'), 'utf8');

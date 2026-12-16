@@ -215,6 +215,11 @@
       show(list[(i + dir + list.length) % list.length]);
     },
     fit: fitActive,
+    // A plain shell that types one command (with Enter) once it is up and stays open, so its output can be read.
+    shell: function (proj, text, label) {
+      var s = open(proj, proj, null, label);
+      s.pending = text + '\r'; s.t0 = Date.now();
+    },
     sendToClaude: function (proj, text) {
       var a = byUid(active[proj]);
       var c = a && a.alive && a.cmd === 'claude' && a.project === proj ? a :
