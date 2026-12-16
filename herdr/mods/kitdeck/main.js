@@ -24,7 +24,7 @@ export default class Kitdeck extends View {
   init(_props, cx) {
     if (props()?.bar) return this.initBar(cx);
     this.snap = null; this.err = null; this.plugin = undefined; this.cwd = null; this.loading = false;
-    this.tab = "overview"; this.sel = {}; this.filter = ""; this.texts = {}; this.arm = null;
+    this.tab = "overview"; this.tabs = {}; this.tabRoot = null; this.sel = {}; this.filter = ""; this.texts = {}; this.arm = null;
     try { this.fold = JSON.parse(localStorage.getItem(FOLD_KEY) || "{}"); } catch (_e) { this.fold = {}; }
     this.input = InputState.new({ placeholder: "찾기" });
     this.input.on("change", (_e, cx) => { this.filter = this.input.value(); cx.notify(); });
@@ -52,12 +52,22 @@ export default class Kitdeck extends View {
     cx.spawn(async (cx) => {
       try {
         const r = await exec(KD(), ["--json", "-C", cwd], { timeout: 30000 });
-        if (r.code === 0) { const s = JSON.parse(r.stdout); this.cwd = cwd; this.snap = s; this.err = null; }
+        if (r.code === 0) { const s = JSON.parse(r.stdout); this.cwd = cwd; this.snap = s; this.err = null; this.openTab(s); }
         else { this.cwd = cwd; this.err = (r.stderr || r.stdout).split("\n")[0]; }
       } catch (e) { this.err = String(e); }
       this.loading = false;
       cx.notify();
     });
+  }
+  // The tab a project opens on: the one last picked there, else Setup while devkit or the
+  // repo's setup has gaps (where a newcomer starts), else Overview.
+  openTab(s) {
+    const root = s.repo.root;
+    if (root === this.tabRoot) return;
+    if (this.tabRoot) this.tabs[this.tabRoot] = this.tab;
+    this.tabRoot = root;
+    const gaps = (this.plugin !== undefined && M.devkitNeed(this.plugin)) || s.setup.some((c) => !c.ok);
+    this.tab = this.tabs[root] || (gaps ? "setup" : "overview");
   }
   loadPlugin(cx) {
     cx.spawn(async (cx) => {
