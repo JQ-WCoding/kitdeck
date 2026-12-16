@@ -23,6 +23,7 @@ const keepOnFail = (cmd) => ["sh", "-c", cmd + '; c=$?; if [ $c -ne 0 ]; then pr
 export default class Kitdeck extends View {
   init(_props, cx) {
     if (props()?.bar) return this.initBar(cx);
+    if (props()?.view) { this.texts = {}; return; }
     this.snap = null; this.err = null; this.plugin = undefined; this.cwd = null; this.loading = false;
     this.tab = "overview"; this.tabs = {}; this.tabRoot = null; this.sel = {}; this.filter = ""; this.texts = {}; this.arm = null;
     try { this.fold = JSON.parse(localStorage.getItem(FOLD_KEY) || "{}"); } catch (_e) { this.fold = {}; }
@@ -370,10 +371,13 @@ export default class Kitdeck extends View {
     if (!it) return box;
     const d = it.d;
     const title = (s) => div().text_size(16).font_semibold().text_color(t.foreground).child(s);
+    // A title with a 전체 보기 button that opens the file in a large popup.
+    const head = (s, path) => h_flex().gap(8).items_center().child(div().flex_1().min_w(0).child(title(s)))
+      .when(!!path, (e) => e.child(this.fullBtn(t, s, path)));
     const loc = (s) => div().text_size(11).text_color(t.dim).font_family(settings().font_family ?? "Menlo").child(s);
     if (it.kind === "task") {
       const p = M.taskLine(d);
-      box.child(title(d.title || d.id))
+      box.child(head(d.title || d.id, d.doc))
         .child(h_flex().flex_wrap().gap(6).child(this.pill(t, p[0], p[1]))
           .when(!!d.approved, (e) => e.child(this.chip(t, "승인본 있음")))
           .when(!!d.edited_after_approval, (e) => e.child(this.chip(t, "✎ 승인 후 수정됨", null, "ansi5")))
@@ -398,7 +402,7 @@ export default class Kitdeck extends View {
       const chipFor = (x) => h_flex().id("dl-" + x.path).cursor_pointer().on_click((_e, cx) => { this.sel[this.root() + "|rules"] = "d:" + x.path; this.tab = "rules"; cx.notify(); }).child(this.chip(t, x.title || x.name));
       const rel = (label, list) => list.length ? v_flex().gap(4).child(div().text_size(11).text_color(t.dim).child(label)).child(h_flex().flex_wrap().gap(4).children(list.map(chipFor))) : null;
       const byPath = (ps) => ps.map((p) => all.find((y) => y.path === p)).filter(Boolean);
-      box.child(title(d.title || d.name))
+      box.child(head(d.title || d.name, d.path))
         .child(h_flex().gap(6).child(this.chip(t, M.GROUP[d.group] || d.group, null, M.DOCCOLOR[d.group] || "dim"))
           .when(!back.length && d.group !== "router", (e) => e.child(this.chip(t, "연결하는 문서 없음", null, "ansi3"))))
         .child(loc(d.path));
@@ -415,7 +419,8 @@ export default class Kitdeck extends View {
         .child(this.kv(t, [["mode", d.mode], ["port", d.port], ["pid", d.pid], ["open", d.open], ["commit", d.commit], ["시작", d.started_at]]));
       if (d.log) box.child(loc(d.log)).child(this.mono(t, this.loadText(d.log, cx, 300)));
     } else if (it.kind === "skill") {
-      box.child(div().text_size(16).font_semibold().text_color(t.foreground).font_family(settings().font_family ?? "Menlo").child(it.cmd))
+      box.child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).text_size(16).font_semibold().text_color(t.foreground).font_family(settings().font_family ?? "Menlo").child(it.cmd))
+          .when(!!d.path, (e) => e.child(this.fullBtn(t, it.cmd, d.path))))
         .child(h_flex().gap(6).child(this.chip(t, it.proj ? "프로젝트 스킬" : "devkit " + (this.plugin ? this.plugin.version : "")))
           .when(!!d.user_only, (e) => e.child(this.chip(t, "직접 호출할 때만", null, "ansi3"))))
         .child(div().text_size(13).text_color(t.muted).child(d.description || ""))
@@ -437,19 +442,35 @@ export default class Kitdeck extends View {
     return box;
   }
 
+  fullBtn(t, title, path) {
+    return this.button(t, "kd-full", h_flex().gap(6).items_center().child(icon("maximize", 12, t.muted)).child("전체 보기"),
+      () => openOverlay({ kind: "dialog", width: 0.8, height: 0.88, mod: "kitdeck", props: { view: { title, path } } }));
+  }
+  // ---------- full view popup ----------
+  renderView(cx) {
+    const t = theme(), { view, overlay } = props();
+    return v_flex().id("kd-view").size_full().min_h(0).bg(t.background).text_color(t.foreground)
+      .child(h_flex().px(16).py(10).gap(10).items_center().border_b_1().border_color(t.border)
+        .child(v_flex().flex_1().min_w(0)
+          .child(div().truncate().text_size(15).font_semibold().child(view.title || M.base(view.path)))
+          .child(div().truncate().text_size(11).text_color(t.dim).font_family(settings().font_family ?? "Menlo").child(view.path)))
+        .child(this.button(t, "kd-view-x", "✕ 닫기", () => closeOverlay(overlay))))
+      .child(div().id("kd-view-body").flex_1().min_h(0).overflow_y_scrollbar()
+        .child(div().px(28).py(18).max_w(960).child(this.md(t, "view", this.loadText(view.path, cx)).text_size(14))));
+  }
+
   render(cx) {
     if (props()?.bar) return this.renderBar(cx);
+    if (props()?.view) return this.renderView(cx);
     const t = theme();
     const its = this.list(), cur = this.current();
-    return v_flex().id("kitdeck").relative().size_full().min_h(0).text_color(t.foreground)
+    return v_flex().id("kitdeck").size_full().min_h(0).text_color(t.foreground)
       .child(this.renderTop(t))
       .child(this.renderTabs(t))
       .child(this.renderTools(t))
       .child(v_resizable("kitdeck-split").flex_1().min_h(0).border_t_1().border_color(t.border)
         .child(resizable_panel().size(360).child(this.renderList(t, its, cur)))
-        .child(resizable_panel().child(div().size_full().border_t_1().border_color(t.border).child(this.renderPreview(t, cur, cx)))))
-      // A grip on the left edge says the panel's width can be dragged (the boundary is just left of it).
-      .child(div().absolute().left(3).top("50%").mt(-20).w(4).h(40).rounded(2).bg(t.border));
+        .child(resizable_panel().child(div().size_full().border_t_1().border_color(t.border).child(this.renderPreview(t, cur, cx)))));
   }
 
   // ---------- popup title bar ----------
