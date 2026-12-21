@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+mod db;
 mod limits;
 
 const HELP: &str = "kitdeck - print a repo's devkit state as JSON (schema kitdeck/1)
@@ -8,6 +9,7 @@ Usage: kitdeck [--json] [-C <path>]
        kitdeck --plugin
        kitdeck --limits
        kitdeck --statusline
+       kitdeck db <setup|add|list|test|rm|run> ...  (kitdeck db --help)
        kitdeck -C <repo> --archive <task id>...
        kitdeck -C <repo> --purge-archive
 
@@ -16,6 +18,7 @@ Usage: kitdeck [--json] [-C <path>]
       --plugin       the installed devkit plugin (version, skills) as JSON, or null
       --limits       plan limits as JSON: Claude Code's (cached by --statusline) and Codex's (asked from codex app-server)
       --statusline   a Claude Code statusLine command: caches its rate_limits for --limits and prints the model and 5H/7D use
+  db                 DB connections (Oracle, PostgreSQL) as MCP servers for Claude Code and Codex
       --archive <id> move .devkit/work/<id> to .devkit/archive/<id> (repeatable); prints how many moved
       --purge-archive  delete .devkit/archive (the archived task folders); prints how many were there
   -h, --help         this help
@@ -29,6 +32,10 @@ fn main() {
     let mut plugin = false;
     let mut archive: Vec<String> = Vec::new();
     let mut purge = false;
+    if std::env::args().nth(1).as_deref() == Some("db") {
+        db::main(std::env::args().skip(2).collect());
+        return;
+    }
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {

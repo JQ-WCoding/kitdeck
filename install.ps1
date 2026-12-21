@@ -9,7 +9,7 @@ $here = $PSScriptRoot
 $herdr = if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } else { Join-Path $HOME ".config\herdr-app" }
 
 if (-not (Test-Path $herdr)) { Write-Host "Herdr's folder $herdr is missing: install Herdr and open it once."; exit 1 }
-Write-Host "1/4 kitdeck CLI"
+Write-Host "1/5 kitdeck CLI"
 if (Get-Command cargo -ErrorAction SilentlyContinue) {
   cargo install --locked --force --path (Join-Path $here "cli")
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -17,7 +17,7 @@ if (Get-Command cargo -ErrorAction SilentlyContinue) {
   Write-Host "cargo not found: skipped. The kitdeck panel offers to download the CLI."
 }
 
-Write-Host "2/4 Herdr mods, themes, layout"
+Write-Host "2/5 Herdr mods, themes, layout"
 foreach ($d in "mods", "themes", "layouts") { New-Item -ItemType Directory -Force -Path (Join-Path $herdr $d) | Out-Null }
 foreach ($mod in "kitdeck", "kitdeck-side", "kitdeck-tabs", "kitdeck-status") {
   $dst = Join-Path $herdr "mods\$mod"
@@ -37,7 +37,7 @@ $keys."layout:kitdeck" | Add-Member -NotePropertyName "ctrl-alt-b" -NoteProperty
 # UTF-8 without a BOM (Set-Content -Encoding UTF8 in PowerShell 5.1 writes one).
 [IO.File]::WriteAllText($keysPath, ($keys | ConvertTo-Json -Depth 32), (New-Object Text.UTF8Encoding $false))
 
-Write-Host "3/4 devkit plugin"
+Write-Host "3/5 devkit plugin"
 if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
   Write-Host "Claude Code is missing. After installing it run: claude plugin install devkit --marketplace JQ-WCoding/devkit"
 } elseif ($(try { claude plugin list 2>$null } catch { "" }) | Select-String -SimpleMatch "devkit@") {
@@ -46,7 +46,7 @@ if (-not (Get-Command claude -ErrorAction SilentlyContinue)) {
   claude plugin install devkit --marketplace JQ-WCoding/devkit
 }
 
-Write-Host "4/4 Claude Code status line"
+Write-Host "4/5 Claude Code status line"
 # Claude Code passes its plan limits (5H/7D) only to a status line command; kitdeck --statusline caches them for the
 # status bar. An existing statusLine is left alone.
 $cli = Join-Path $HOME ".cargo\bin\kitdeck.exe"
@@ -66,4 +66,14 @@ if ($line -and -not (($line.Value | ConvertTo-Json -Depth 8) -match "kitdeck")) 
 
 # 2>&1 on a native command turns its stderr into errors, which Stop would throw on PowerShell 5.1.
 if (Get-Command herdr-app -ErrorAction SilentlyContinue) { try { herdr-app do layout.switch --name kitdeck 2>&1 | Out-Null } catch { } }
+Write-Host "5/5 DB MCP server"
+# kitdeck db runs its Oracle/PostgreSQL MCP server on Node (18.12+); connections are added later with kitdeck db add.
+if (-not (Test-Path $cli)) {
+  Write-Host "kitdeck CLI missing: skipped. After installing it run: kitdeck db setup"
+} else {
+  & $cli db setup
+  if ($LASTEXITCODE -eq 0) { Write-Host "Add a DB with: & `"$cli`" db add" }
+  else { Write-Host "Skipped. Install Node.js 18.12+ (https://nodejs.org) and run: & `"$cli`" db setup" }
+}
+
 Write-Host "Done. In Herdr, switch to the kitdeck layout from the layout switcher."

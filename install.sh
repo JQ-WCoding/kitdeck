@@ -8,14 +8,14 @@ here=$(cd "$(dirname "$0")" && pwd)
 herdr="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 
 [ -d "$herdr" ] || { echo "Herdr's folder $herdr is missing: install Herdr and open it once."; exit 1; }
-echo "1/4 kitdeck CLI"
+echo "1/5 kitdeck CLI"
 if command -v cargo >/dev/null 2>&1; then
   cargo install --locked --force --path "$here/cli"
 else
   echo "cargo not found: skipped. The kitdeck panel offers to download the CLI (kitdeck CLI 받기)."
 fi
 
-echo "2/4 Herdr mods, themes, layout"
+echo "2/5 Herdr mods, themes, layout"
 mkdir -p "$herdr/mods" "$herdr/themes" "$herdr/layouts"
 for mod in kitdeck kitdeck-side kitdeck-tabs kitdeck-status; do
   rm -rf "$herdr/mods/$mod"
@@ -32,7 +32,7 @@ keys.setdefault("layout:kitdeck", {})["cmd-alt-b"] = {"command": "layout.toggle"
 json.dump(keys, open(path, "w"), indent=2, ensure_ascii=False)
 PY
 
-echo "3/4 devkit plugin"
+echo "3/5 devkit plugin"
 if ! command -v claude >/dev/null 2>&1; then
   echo "Claude Code is missing. After installing it run: claude plugin install devkit --marketplace JQ-WCoding/devkit"
 elif claude plugin list 2>/dev/null | grep -q 'devkit@'; then
@@ -41,7 +41,7 @@ else
   claude plugin install devkit --marketplace JQ-WCoding/devkit
 fi
 
-echo "4/4 Claude Code status line"
+echo "4/5 Claude Code status line"
 # Claude Code passes its plan limits (5H/7D) only to a status line command; kitdeck --statusline caches them for the
 # status bar and prints the model and 5H/7D use. An existing statusLine is left alone.
 cli="$HOME/.cargo/bin/kitdeck"; [ -x "$cli" ] || cli="$herdr/bin/kitdeck"
@@ -60,4 +60,14 @@ else:
 PY
 
 if command -v herdr-app >/dev/null 2>&1; then herdr-app do layout.switch --name kitdeck >/dev/null 2>&1 || true; fi
+echo "5/5 DB MCP server"
+# kitdeck db runs its Oracle/PostgreSQL MCP server on Node (18.12+); connections are added later with kitdeck db add.
+if [ ! -x "$cli" ]; then
+  echo "kitdeck CLI missing: skipped. After installing it run: kitdeck db setup"
+elif "$cli" db setup; then
+  echo "Add a DB with: $cli db add"
+else
+  echo "Skipped. Install Node.js 18.12+ (https://nodejs.org) and run: $cli db setup"
+fi
+
 echo "Done. In Herdr, pick the kitdeck layout with Cmd+Shift+L."

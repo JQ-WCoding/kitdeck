@@ -1,0 +1,15 @@
+{
+  "name": "kitdeck-db",
+  "version": "0.7.0",
+  "private": true,
+  "description": "kitdeck's MCP server for one Oracle or PostgreSQL connection (started by kitdeck db run)",
+  "license": "MIT",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18.12"
+  },
+  "dependencies": {
+    "oracledb": "26.1.0",
+    "pg": "8.23.1"
+  }
+}
