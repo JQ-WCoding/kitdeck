@@ -1,0 +1,30 @@
+import type { AgentStatus } from "../../shared/ipc";
+import type { Node } from "./layout";
+
+export type Kind = "shell" | "claude" | "codex";
+export type Pane = { id: string; kind: Kind; cwd: string };
+export type Tab = { id: string; root: Node; focus: string };
+
+export const KIND_LABEL: Record<Kind, string> = { shell: "터미널", claude: "Claude", codex: "Codex" };
+// Codex 0.179 hands interactive sessions to a shared background server that runs hooks in its own
+// environment, so devkit's status hook would not see this pane's KITDECK_SESSION; --no-daemon keeps
+// the session (and its hooks) in the pane.
+export const STARTUP: Record<Kind, string | undefined> = { shell: undefined, claude: "claude", codex: "codex --no-daemon" };
+export const STATE_LABEL: Record<AgentStatus["state"], string> = { working: "작업 중", waiting: "입력 기다림", idle: "쉬는 중" };
+
+let n = 0;
+export const newId = (p: string) => p + Date.now().toString(36) + (n++).toString(36);
+export const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
+
+export function ago(s?: number) {
+  if (!s) return "";
+  const d = Math.max(0, Math.floor(Date.now() / 1000) - s);
+  return d < 60 ? "방금" : d < 3600 ? Math.floor(d / 60) + "분째" : Math.floor(d / 3600) + "시간째";
+}
+export function span(s: number) {
+  const d = Math.max(0, s - Math.floor(Date.now() / 1000));
+  if (d < 3600) return Math.ceil(d / 60) + "m";
+  if (d < 86400) return Math.floor(d / 3600) + "h" + (Math.floor(d / 60) % 60 ? (Math.floor(d / 60) % 60) + "m" : "");
+  return Math.floor(d / 86400) + "d" + (Math.floor(d / 3600) % 24 ? (Math.floor(d / 3600) % 24) + "h" : "");
+}
+export const winLabel = (mins?: number) => mins == null ? "" : mins % 1440 === 0 ? mins / 1440 + "D" : mins % 60 === 0 ? mins / 60 + "H" : mins + "m";

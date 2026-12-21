@@ -6,6 +6,29 @@ A [Herdr](https://herdr.dev) layout and mods for repos that use the [devkit](htt
 
 *A sample repo (`demo-shop`): the panel follows the focused terminal's folder.*
 
+## Desktop app (preview)
+
+`app/` is kitdeck as its own desktop app (Electron), which is to replace the Herdr layout; both work side by side for now. One window holds:
+
+- **Sidebar**: your project folders, and under each its sessions with what each agent is doing (working, needs you, idle) and the devkit skill it runs. Start **Claude** or **Codex** in a project from its row.
+- **Terminals**: tabs and split panes (xterm.js on node-pty). Korean and other IME input compose normally.
+- **devkit panel** (right): the same tabs as the Herdr panel; a skill's **Claude에 입력** pastes it into the repo's Claude session without Enter.
+- **Status bar**: the focused session's activity and the Claude and Codex plan limits.
+- **DB 연결**: add, test and remove the Oracle/PostgreSQL connections of `kitdeck db` (below) with a form; the password goes to the OS keychain.
+
+Install: download `kitdeck-app-macos-arm64.dmg` (Apple silicon), `kitdeck-app-macos-x64.dmg` or `kitdeck-app-windows-x64-setup.exe` from the [latest release](https://github.com/JQ-WCoding/kitdeck/releases/latest). The builds are not signed yet: on macOS right-click the app and choose Open the first time; on Windows choose More info > Run anyway. The app carries its own kitdeck CLI.
+
+| | macOS | Windows |
+|---|---|---|
+| New tab / add project | ⌘T / ⌘N | Ctrl+Shift+T / Ctrl+Shift+N |
+| Split right / down | ⌘D / ⇧⌘D | Ctrl+Shift+O / Ctrl+Shift+E |
+| Close pane | ⌘W | Ctrl+Shift+W |
+| Sidebar / devkit panel | ⌘B / ⌥⌘B | Ctrl+Shift+B / Ctrl+Alt+B |
+| DB connections | ⇧⌘E | Ctrl+Shift+K |
+| Copy / paste | ⌘C / ⌘V | Ctrl+Shift+C / Ctrl+Shift+V |
+
+On Windows plain Ctrl+C, D and W stay with the shell. Codex starts as `codex --no-daemon`: with Codex's shared background server its hooks run outside the pane, and the sidebar could not tell which session is which. Terminals are not restored after the app restarts.
+
 ## What it adds
 
 - **devkit panel** (right): Overview, Rules (the router doc and `docs/rules` with backlinks), Skills, Work records (`.devkit/work`), Run (checkouts and run-app servers with logs) and Setup. Fold it with **⌥⌘B** or the **devkit** button in the tab bar.
@@ -34,11 +57,31 @@ git clone https://github.com/JQ-WCoding/kitdeck.git; cd kitdeck
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The script copies the mods, themes and layout into `~/.config/herdr-app` (`HERDR_APP_HOME` overrides), adds the fold key, installs the devkit plugin when it is missing, sets Claude Code's `statusLine` to `kitdeck --statusline` when none is set (Claude Code hands its plan limits only to a status line command) and switches Herdr to the `kitdeck` layout (switch layouts with **⌘⇧L**).
+The script copies the mods, themes and layout into `~/.config/herdr-app` (`HERDR_APP_HOME` overrides), adds the fold key, installs the devkit plugin when it is missing, sets Claude Code's `statusLine` to `kitdeck --statusline` when none is set (Claude Code hands its plan limits only to a status line command) and switches Herdr to the `kitdeck` layout (switch layouts with **⌘⇧L**), and installs the DB MCP server when Node.js is there (see below).
 
 The panel reads the repo through the `kitdeck` CLI. With Rust (`cargo`) the script builds it; without it, the panel shows **kitdeck CLI 받기**, which downloads the build for your machine from the latest release.
 
 To update, `git pull` and run the script again.
+
+## DB connections for agents
+
+`kitdeck db` lets Claude Code and Codex read your Oracle (12c and later) and PostgreSQL databases. Each person adds their own connections; nothing is shared through the repo.
+
+```bash
+kitdeck db setup     # once: installs the MCP server (needs Node.js 18.12+; install.sh runs it)
+kitdeck db add       # asks name, kind, host, port, service or database, user, write access, password
+kitdeck db list      # connections and where they are registered (JSON, no passwords)
+kitdeck db test wms-dev
+kitdeck db rm wms-dev
+```
+
+- **Password**: kept only in the OS credential store (macOS Keychain, Windows Credential Manager). It is asked without echo, or read from stdin with `--password-stdin`; it never goes on the command line or into a file.
+- **Agents**: each connection is registered as the MCP server `kitdeck-db-<name>` in Claude Code (user scope) and Codex, as the command `kitdeck db run <name>`. That reads the password and starts kitdeck's Node server ([db-mcp/server.js](db-mcp/server.js)) with it.
+- **Tools**: `list_schemas`, `list_tables` (with comments), `describe_table`, `query`.
+- **Read-only by default**: `query` takes one SELECT or WITH statement and runs it in a read-only transaction that is rolled back (at most 1000 rows, 30 s). A connection added with write access (`--write`, or answering y) also gets `execute`, which commits. The database account's own privileges are the real limit: give agents a read-only account where you can.
+- **Approval**: the reading tools are marked read-only (`readOnlyHint`), so Codex runs them without asking; `execute` is marked destructive and Codex asks every time (in `codex exec` it is refused).
+- **Oracle** connects in Thin mode (host:port/service), so no Instant Client is needed; Oracle 11g and older are not supported.
+- Connections live in `~/.config/kitdeck/connections.json` (Windows: `%APPDATA%\kitdeck`), the server in `~/.local/share/kitdeck/db-mcp` (Windows: `%LOCALAPPDATA%\kitdeck\db-mcp`).
 
 ## Develop
 
@@ -48,9 +91,20 @@ Edit the files under `herdr/` and run `./install.sh`; Herdr reloads the mods. `h
 cargo fmt --all --check
 cargo clippy -p kitdeck-core -p kitdeck --all-targets -- -D warnings
 cargo test
+cd db-mcp && npm ci --ignore-scripts && node --test server_test.js   # the DB MCP server
 ```
 
 Pushing a `v*` tag (matching `Cargo.toml`) builds the CLI for macOS, Linux and Windows and attaches it to the release.
+
+Desktop app (Node 18.12+; macOS or Windows):
+
+```bash
+cargo build -p kitdeck                   # the CLI the app runs in development
+cd app && npm ci
+KITDECK_CLI=../target/debug/kitdeck npm run dev
+npx tsc --noEmit -p tsconfig.json       # type check
+npm run dist                             # installer in app/dist (copy the CLI to app/resources/bin first)
+```
 
 ## License
 

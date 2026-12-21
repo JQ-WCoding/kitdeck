@@ -16,3 +16,18 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy -p kitdeck-core -p kitdeck --all-targets -- -D warnings
       - run: cargo test -p kitdeck-core -p kitdeck
+  node:
+    # The DB MCP server's tests and the desktop app's type check and build.
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - working-directory: db-mcp
+        run: npm ci --ignore-scripts --no-audit --no-fund && node --test server_test.js
+      - working-directory: app
+        run: npm ci --no-audit --no-fund && npx tsc --noEmit -p tsconfig.json && npx electron-vite build

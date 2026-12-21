@@ -1,0 +1,248 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CircleAlert, CircleCheck, Info, PanelLeftClose, PanelLeftOpen, PanelRight, Plus, SplitSquareHorizontal, SplitSquareVertical, SquareTerminal, X } from "lucide-react";
+import { AgentIcon, IconButton, StateIcon } from "./icons";
+import type { AgentStatus, Limits, MenuCmd, Project } from "../../shared/ipc";
+import Tooltip from "./Tooltip";
+import Terminal from "./Terminal";
+import Sidebar from "./Sidebar";
+import StatusBar from "./StatusBar";
+import Panel from "./Panel";
+import Popup, { type PopupSpec } from "./Popup";
+import DbScreen from "./DbScreen";
+import { leaf, leaves, rects, remove, setRatio, split, type Node } from "./layout";
+import { KIND_LABEL, STARTUP, base, newId, type Kind, type Pane, type Tab } from "./model";
+import { cssVars, type ThemeName } from "./theme";
+
+export default function App() {
+  const [info, setInfo] = useState<{ platform: string; home: string; cli: string | null } | null>(null);
+  const [dbOpen, setDbOpen] = useState(false);
+  const [theme, setTheme] = useState<ThemeName>("navy");
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [sidebar, setSidebar] = useState(true);
+  const [panel, setPanel] = useState(true);
+  const [panelWidth, setPanelWidth] = useState(440);
+  const [sidebarWidth, setSidebarWidth] = useState(248);
+  const [popup, setPopup] = useState<PopupSpec | null>(null);
+  const [toasts, setToasts] = useState<{ id: string; text: string; level?: "ok" | "err" }[]>([]);
+  const [panes, setPanes] = useState<Record<string, Pane>>({});
+  const [tabs, setTabs] = useState<Tab[]>([]);
+  const [active, setActive] = useState<string | null>(null);
+  const [status, setStatus] = useState<Record<string, AgentStatus>>({});
+  const [limits, setLimits] = useState<Limits | null | undefined>(undefined);
+  const loaded = useRef(false);
+  const work = useRef<HTMLDivElement>(null);
+  const activeTab = useRef<HTMLDivElement>(null);
+
+  const tab = tabs.find((t) => t.id === active) || null;
+  const focusedPane = tab ? panes[tab.focus] || null : null;
+  useEffect(() => {
+    activeTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, panel, sidebar, panelWidth, sidebarWidth]);
+
+  const openTab = useCallback((cwd: string, kind: Kind) => {
+    const p: Pane = { id: newId("p"), kind, cwd };
+    const t: Tab = { id: newId("t"), root: leaf(p.id), focus: p.id };
+    setPanes((x) => ({ ...x, [p.id]: p }));
+    setTabs((x) => [...x, t]);
+    setActive(t.id);
+  }, []);
+
+  useEffect(() => {
+    // Terminals are not restored across a reload, so any left in the pty host are orphans.
+    window.kd.pty.killAll();
+    Promise.all([window.kd.info(), window.kd.state.load()]).then(([i, s]) => {
+      setInfo(i); setProjects(s.projects); setSidebar(s.sidebar); setPanel(s.panel ?? true); setPanelWidth(s.panelWidth ?? 440); setSidebarWidth(s.sidebarWidth ?? 248); setTheme(s.theme ?? "navy"); loaded.current = true;
+      openTab(s.projects[0]?.path || i.home, "shell");
+    });
+  }, [openTab]);
+  useEffect(() => { if (loaded.current) window.kd.state.save({ projects, sidebar, panel, panelWidth, sidebarWidth, theme }); }, [projects, sidebar, panel, panelWidth, sidebarWidth, theme]);
+  useEffect(() => { for (const [k, v] of Object.entries(cssVars(theme))) document.documentElement.style.setProperty(k, v); }, [theme]);
+
+  const toast = useCallback((text: string, level?: "ok" | "err") => {
+    const id = newId("n");
+    setToasts((x) => [...x, { id, text, level }]);
+    setTimeout(() => setToasts((x) => x.filter((y) => y.id !== id)), level === "err" ? 9000 : 5000);
+  }, []);
+  const runPopup = useCallback((label: string, command: string, cwd: string) => {
+    setPopup((p) => { if (p) window.kd.pty.kill(p.id); return { id: newId("x"), label, command, cwd }; });
+  }, []);
+  const closePopup = useCallback(() => setPopup((p) => { if (p) window.kd.pty.kill(p.id); return null; }), []);
+
+  useEffect(() => {
+    const tick = () => { if (!document.hidden) window.kd.status().then(setStatus); };
+    const lim = () => window.kd.limits().then(setLimits);
+    tick(); lim();
+    const a = setInterval(tick, 1000), b = setInterval(lim, 120000);
+    return () => { clearInterval(a); clearInterval(b); };
+  }, []);
+
+  const addProject = useCallback(async () => {
+    const p = await window.kd.pickProject();
+    if (p) setProjects((x) => (x.some((y) => y.path === p.path) ? x : [...x, p]));
+  }, []);
+
+  const closePane = useCallback((id: string) => {
+    window.kd.pty.kill(id);
+    setPanes((x) => { const y = { ...x }; delete y[id]; return y; });
+    setTabs((ts) => {
+      const out: Tab[] = [];
+      for (const t of ts) {
+        if (!leaves(t.root).includes(id)) { out.push(t); continue; }
+        const root = remove(t.root, id);
+        if (root) out.push({ ...t, root, focus: t.focus === id ? leaves(root)[0] : t.focus });
+      }
+      setActive((a) => out.some((t) => t.id === a) ? a : out[out.length - 1]?.id ?? null);
+      return out;
+    });
+  }, []);
+
+  const splitFocused = useCallback((dir: "row" | "col") => {
+    if (!tab || !focusedPane) return;
+    const p: Pane = { id: newId("p"), kind: "shell", cwd: focusedPane.cwd };
+    setPanes((x) => ({ ...x, [p.id]: p }));
+    setTabs((ts) => ts.map((t) => t.id === tab.id ? { ...t, root: split(t.root, t.focus, dir, p.id), focus: p.id } : t));
+  }, [tab, focusedPane]);
+
+  const focus = useCallback((paneId: string) => {
+    const t = tabs.find((x) => leaves(x.root).includes(paneId));
+    if (!t) return;
+    setActive(t.id);
+    setTabs((ts) => ts.map((x) => x.id === t.id ? { ...x, focus: paneId } : x));
+  }, [tabs]);
+
+  useEffect(() => window.kd.onCmd((c: MenuCmd) => {
+    const i = tabs.findIndex((t) => t.id === active);
+    if (c === "newTab") openTab(focusedPane?.cwd || info?.home || "", "shell");
+    else if (c === "splitRight") splitFocused("row");
+    else if (c === "splitDown") splitFocused("col");
+    else if (c === "closePane") { if (tab) closePane(tab.focus); }
+    else if (c === "toggleSidebar") setSidebar((s) => !s);
+    else if (c === "togglePanel") setPanel((s) => !s);
+    else if (c === "db") setDbOpen(true);
+    else if (c === "addProject") addProject();
+    else if (c === "theme:navy" || c === "theme:graphite") setTheme(c.slice(6) as ThemeName);
+    else if (c === "nextTab" && tabs.length) setActive(tabs[(i + 1) % tabs.length].id);
+    else if (c === "prevTab" && tabs.length) setActive(tabs[(i - 1 + tabs.length) % tabs.length].id);
+    else if (c.startsWith("tab")) { const t = tabs[Number(c.slice(3))]; if (t) setActive(t.id); }
+  }), [tabs, active, tab, focusedPane, info, openTab, splitFocused, closePane, addProject]);
+
+  // Types a skill into this repo's Claude pane without Enter (bracketed paste), or opens one.
+  const typeIntoClaude = (root: string, text: string) => {
+    const inRepo = Object.values(panes).filter((p) => p.kind === "claude" && (p.cwd === root || p.cwd.startsWith(root + "/") || p.cwd.startsWith(root + "\\")));
+    const p = inRepo.find((x) => x.id === focusedPane?.id) || inRepo[0];
+    if (!p) { openTab(root, "claude"); toast("Claude 세션을 열었습니다. Claude가 뜨면 버튼을 한 번 더 누르세요"); return; }
+    window.kd.pty.input(p.id, "\x1b[200~" + text + "\x1b[201~");
+    focus(p.id);
+  };
+  const dragSidebar = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const x0 = e.clientX, w0 = sidebarWidth;
+    const move = (ev: MouseEvent) => setSidebarWidth(Math.min(480, Math.max(180, w0 + (ev.clientX - x0))));
+    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); document.body.classList.remove("dragging"); };
+    document.body.classList.add("dragging");
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  const dragPanel = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const x0 = e.clientX, w0 = panelWidth;
+    const move = (ev: MouseEvent) => setPanelWidth(Math.min(900, Math.max(320, w0 - (ev.clientX - x0))));
+    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); document.body.classList.remove("dragging"); };
+    document.body.classList.add("dragging");
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  const drag = (path: string, dir: "row" | "col", parent: { x: number; y: number; w: number; h: number }) => (e: React.MouseEvent) => {
+    e.preventDefault();
+    const box = work.current!.getBoundingClientRect();
+    const tid = active;
+    const move = (ev: MouseEvent) => {
+      const r = dir === "row" ? ((ev.clientX - box.left) / box.width - parent.x) / parent.w : ((ev.clientY - box.top) / box.height - parent.y) / parent.h;
+      setTabs((ts) => ts.map((t) => t.id === tid ? { ...t, root: setRatio(t.root, path, r) } : t));
+    };
+    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); document.body.classList.remove("dragging"); };
+    document.body.classList.add("dragging");
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  if (!info) return null;
+  const mac = info.platform === "darwin";
+  const newShortcut = mac ? "⌘T" : "Ctrl+Shift+T";
+  const closeShortcut = mac ? "⌘W" : "Ctrl+Shift+W";
+  const layout = tab ? rects(tab.root as Node) : { out: {}, divs: [] };
+  const pct = (v: number) => v * 100 + "%";
+
+  return (
+    <div className={"app " + info.platform + (sidebar ? "" : " no-sidebar") + (panel ? "" : " no-panel")}>
+      {sidebar ? <div className="side-wrap" style={{ width: sidebarWidth }}><Sidebar mac={mac} projects={projects} panes={panes} status={status} focused={focusedPane?.id ?? null} onOpen={openTab} onSelect={focus} onAdd={addProject}
+        onRemove={(p) => setProjects((x) => x.filter((y) => y.path !== p.path))} onDb={() => setDbOpen(true)} />
+        <div className="side-drag" onMouseDown={dragSidebar} onDoubleClick={() => setSidebarWidth(248)} data-tip="드래그해서 사이드바 폭 조절 · 더블클릭하면 기본 폭" /></div> : null}
+      <section className="main">
+        <header className="tabbar">
+          <IconButton icon={sidebar ? PanelLeftClose : PanelLeftOpen} className="icon side-toggle" tip={"사이드바 " + (sidebar ? "접기" : "펼치기") + " (" + (mac ? "⌘B" : "Ctrl+Shift+B") + ")"} onClick={() => setSidebar((s) => !s)} />
+          <div className="tabs">
+            {tabs.map((t) => {
+              const p = panes[t.focus];
+              const name = p ? base(p.cwd) : "탭";
+              const ids = leaves(t.root);
+              const st = ids.map((id) => status[id]).find((s) => s?.state === "waiting" || s?.state === "working");
+              const closeTip = name + " 탭 닫기" + (ids.length > 1 ? " · 현재 분할 창만 닫기 (" + closeShortcut + ")" : " (" + closeShortcut + ")");
+              return (
+                <div key={t.id} ref={t.id === active ? activeTab : null} className={"tab" + (t.id === active ? " on" : "")} onMouseDown={() => setActive(t.id)}
+                  data-tip={p ? KIND_LABEL[p.kind] + " · " + p.cwd : name}>
+                  {p && <AgentIcon kind={p.kind} />}
+                  <span className="tab-title">{name}</span>
+                  {st && <StateIcon state={st.state} since={st.since} />}
+                  <IconButton icon={X} className="x" tip={closeTip}
+                    onMouseDown={(e) => { e.stopPropagation(); leaves(t.root).forEach(closePane); }}
+                    onClick={(e) => { if (e.detail === 0) leaves(t.root).forEach(closePane); }} />
+                </div>
+              );
+            })}
+          </div>
+          <IconButton icon={Plus} className="icon newtab" tip={"새 탭 (" + newShortcut + ")"} onClick={() => openTab(focusedPane?.cwd || info.home, "shell")} />
+          <div className="tab-tools">
+            <IconButton icon={SplitSquareHorizontal} disabled={!focusedPane} tip={"오른쪽으로 분할 (" + (mac ? "⌘D" : "Ctrl+Shift+O") + ")"} onClick={() => splitFocused("row")} />
+            <IconButton icon={SplitSquareVertical} disabled={!focusedPane} tip={"아래로 분할 (" + (mac ? "⇧⌘D" : "Ctrl+Shift+E") + ")"} onClick={() => splitFocused("col")} />
+            {!panel && <IconButton icon={PanelRight} tip={"devkit 패널 열기 (" + (mac ? "⌥⌘B" : "Ctrl+Alt+B") + ")"} onClick={() => setPanel(true)} />}
+          </div>
+        </header>
+        <div className="work" ref={work}>
+          {tabs.length === 0 ? <div className="blank empty"><SquareTerminal aria-label="열린 터미널이 없습니다" /><button className="btn" data-tip={"새 터미널 열기 (" + newShortcut + ")"} onClick={() => openTab(info.home, "shell")}><Plus />새 터미널 <kbd>{newShortcut}</kbd></button>사이드바에서 Claude · Codex를 시작할 수 있습니다</div> : null}
+          {Object.values(panes).map((p) => {
+            const owner = tabs.find((t) => leaves(t.root).includes(p.id));
+            const vis = !!owner && owner.id === active;
+            const r = vis ? layout.out[p.id] : undefined;
+            return (
+              <div key={p.id} className={"pane" + (tab?.focus === p.id && Object.keys(layout.out).length > 1 ? " focused" : "")}
+                style={r ? { left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) } : { display: "none" }}>
+                <Terminal id={p.id} cwd={p.cwd} startup={STARTUP[p.kind]} theme={theme} visible={vis} focused={owner?.focus === p.id}
+                  onFocus={() => focus(p.id)} onExit={() => closePane(p.id)} />
+              </div>
+            );
+          })}
+          {layout.divs.map((d) => (
+            <div key={d.path} className={"divider " + d.dir} onMouseDown={drag(d.path, d.dir, d.parent)}
+              style={d.dir === "row" ? { left: pct(d.at), top: pct(d.parent.y), height: pct(d.parent.h) } : { top: pct(d.at), left: pct(d.parent.x), width: pct(d.parent.w) }} />
+          ))}
+        </div>
+        <StatusBar pane={focusedPane} status={status} limits={limits} />
+      </section>
+      {panel ? <div className="panel-wrap" style={{ width: panelWidth }}>
+        <div className="panel-drag" onMouseDown={dragPanel} onDoubleClick={() => setPanelWidth(440)} data-tip="드래그해서 패널 폭 조절 · 더블클릭하면 기본 폭" />
+        <Panel cwd={focusedPane?.cwd ?? null} platform={info.platform} onPopup={runPopup} onTypeClaude={typeIntoClaude}
+          onOpenAgent={openTab} onToast={toast} onClose={() => setPanel(false)} />
+      </div> : null}
+      {dbOpen ? <DbScreen onClose={() => setDbOpen(false)} onToast={toast}
+        onSetup={() => { setDbOpen(false); if (info.cli) runPopup("DB MCP 서버 설치", (info.platform === "win32" ? "& " : "") + JSON.stringify(info.cli) + " db setup", info.home); }} /> : null}
+      {popup ? <Popup spec={popup} theme={theme} onClose={closePopup} /> : null}
+      <div className="toasts" role="status">{toasts.map((t) => <div key={t.id} className={"toast " + (t.level || "")}>
+        {t.level === "err" ? <CircleAlert aria-label="오류" /> : t.level === "ok" ? <CircleCheck aria-label="성공" /> : <Info aria-label="안내" />}{t.text}
+      </div>)}</div>
+      <Tooltip />
+    </div>
+  );
+}

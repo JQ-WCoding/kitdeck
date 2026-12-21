@@ -1,0 +1,24 @@
+appId: dev.kitdeck.app
+productName: kitdeck
+directories:
+  output: dist
+files:
+  - out/**
+  - package.json
+asarUnpack:
+  - "**/node_modules/node-pty/**"
+# The kitdeck CLI the app runs (panel data, limits, kitdeck db): the release build copies it here first.
+extraResources:
+  - from: resources/bin
+    to: bin
+mac:
+  target: [dmg]
+  category: public.app-category.developer-tools
+  # Unsigned for now (decision 2026-12-21): macOS asks once to open it (right-click > Open).
+  identity: null
+win:
+  target: [nsis]
+nsis:
+  oneClick: false
+  perMachine: false
+publish: null

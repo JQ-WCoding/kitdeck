@@ -1,0 +1,24 @@
+// Messages between the renderer, the main process and the pty host.
+export type SpawnOpts = { id: string; cwd: string; cols: number; rows: number; argv?: string[]; env?: Record<string, string> };
+export type HostIn =
+  | ({ type: "spawn" } & SpawnOpts)
+  | { type: "input"; id: string; data: string }
+  | { type: "resize"; id: string; cols: number; rows: number }
+  | { type: "kill"; id: string }
+  | { type: "killAll" };
+export type HostOut =
+  | { type: "data"; id: string; data: string }
+  | { type: "exit"; id: string; code: number; signal?: number }
+  | { type: "spawned"; id: string; pid: number }
+  | { type: "error"; id: string; message: string };
+
+// What devkit's kitdeck_status hook writes for a session (devkit hooks/kitdeck_status.py).
+export type AgentStatus = { state: "working" | "waiting" | "idle"; skill?: string | null; agent?: string | null; since?: number; updated?: number; cwd?: string };
+export type Project = { path: string; name: string };
+export type Saved = { projects: Project[]; sidebar: boolean; panel?: boolean; panelWidth?: number; sidebarWidth?: number; theme?: "navy" | "graphite" };
+export type LimitWindow = { used: number; resets_at?: number; window_mins?: number };
+export type Limits = {
+  claude?: { updated_at?: number; windows?: Record<string, LimitWindow> } | null;
+  codex?: { plan?: string; limits?: { id: string; model?: string | null; name?: string | null; primary?: LimitWindow | null; secondary?: LimitWindow | null }[] } | null;
+};
+export type MenuCmd = "newTab" | "splitRight" | "splitDown" | "closePane" | "toggleSidebar" | "togglePanel" | "db" | "addProject" | "theme:navy" | "theme:graphite" | "nextTab" | "prevTab" | `tab${number}`;

@@ -1,4 +1,9 @@
 /target
+db-mcp/node_modules
+app/node_modules
+app/out
+app/dist
+app/resources/bin
 .DS_Store
 herdr/mods/*/gpui-kit.d.ts
 herdr/mods/*/jsconfig.json

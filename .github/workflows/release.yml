@@ -1,5 +1,6 @@
 name: release
-# Builds the kitdeck CLI for each platform and attaches it to the GitHub Release of the tag.
+# Builds the kitdeck CLI for each platform and the desktop app (macOS dmg, Windows installer, unsigned, with the CLI
+# inside), and attaches them to the GitHub Release of the tag.
 # The panel's "kitdeck CLI 받기" button downloads releases/latest/download/<name>, so the names carry no version.
 on:
   push:
@@ -53,3 +54,49 @@ jobs:
           name="kitdeck-${{ matrix.target }}${{ matrix.ext }}"
           cp "target/${{ matrix.target }}/release/kitdeck${{ matrix.ext }}" "$name"
           gh release upload "$TAG" "$name" -R "$GITHUB_REPOSITORY" --clobber
+  app:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            builder: --mac dmg --arm64
+            asset: kitdeck-app-macos-arm64.dmg
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            builder: --mac dmg --x64
+            asset: kitdeck-app-macos-x64.dmg
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            ext: .exe
+            builder: --win nsis --x64
+            asset: kitdeck-app-windows-x64-setup.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked -p kitdeck --target ${{ matrix.target }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - shell: bash
+        run: |
+          mkdir -p app/resources/bin
+          cp "target/${{ matrix.target }}/release/kitdeck${{ matrix.ext }}" app/resources/bin/
+      - working-directory: app
+        run: npm ci --no-audit --no-fund && npx electron-vite build && npx electron-builder ${{ matrix.builder }} --publish never
+      - shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          built=(app/dist/*.dmg app/dist/*Setup*.exe)
+          [ ${#built[@]} -gt 0 ] || { echo "no installer in app/dist"; exit 1; }
+          cp "${built[0]}" "${{ matrix.asset }}"
+          gh release upload "$TAG" "${{ matrix.asset }}" -R "$GITHUB_REPOSITORY" --clobber
