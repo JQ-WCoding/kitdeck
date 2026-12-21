@@ -26,8 +26,13 @@ Install: download `kitdeck-app-macos-arm64.dmg` (Apple silicon), `kitdeck-app-ma
 | Sidebar / devkit panel | ⌘B / ⌥⌘B | Ctrl+Shift+B / Ctrl+Alt+B |
 | DB connections | ⇧⌘E | Ctrl+Shift+K |
 | Copy / paste | ⌘C / ⌘V | Ctrl+Shift+C / Ctrl+Shift+V |
+| Find / clear the screen | ⌘F / ⌘K | Ctrl+Shift+F / Ctrl+Shift+L |
+| Terminal font bigger / smaller / default | ⌘= / ⌘- / ⌘0 | Ctrl+= / Ctrl+- / Ctrl+0 |
+| Newline in Claude or Codex | Shift+Enter | Shift+Enter |
+| Delete to line start / start / end of line | ⌘⌫ / ⌘← / ⌘→ | |
+| Word left / right | ⌥← / ⌥→ | |
 
-On Windows plain Ctrl+C, D and W stay with the shell. Codex starts as `codex --no-daemon`: with Codex's shared background server its hooks run outside the pane, and the sidebar could not tell which session is which. Terminals are not restored after the app restarts.
+On Windows plain Ctrl+C, D and W stay with the shell. Codex starts as `codex --no-daemon`: with Codex's shared background server its hooks run outside the pane, and the sidebar could not tell which session is which. Terminals are not restored after the app restarts, so closing the window asks first while Claude or Codex sessions are open, and there is no reload shortcut. Links open in the browser on ⌘+click (Ctrl+click on Windows), as do file paths that exist (with their default app); a file dropped on a terminal is typed in as its path. Tabs, the sidebar and the panel follow the shell's folder after a `cd` (macOS and Linux). The app notifies you when a session starts waiting or finishes while you are not looking at it.
 
 ## What it adds
 

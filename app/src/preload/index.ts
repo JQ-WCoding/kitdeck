@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { AgentStatus, HostOut, Limits, MenuCmd, Project, Saved, SpawnOpts } from "../shared/ipc";
 
 type Run = { code: number; stdout: string; stderr: string };
@@ -23,6 +23,14 @@ const api = {
     run: (args: string[]) => ipcRenderer.invoke("cli:run", args) as Promise<{ code: number; stdout: string; stderr: string }>,
   },
   readText: (path: string, tail?: number) => ipcRenderer.invoke("fs:readText", path, tail) as Promise<string | null>,
+  // Window and OS: close guard, focus from a notification, dock badge, links and file paths from a terminal.
+  setGuard: (agents: number) => ipcRenderer.send("guard:set", agents),
+  focusWindow: () => ipcRenderer.send("win:focus"),
+  setBadge: (text: string) => ipcRenderer.send("badge:set", text),
+  openExternal: (url: string) => ipcRenderer.send("shell:openExternal", url),
+  openPath: (path: string) => ipcRenderer.invoke("shell:openPath", path) as Promise<string>,
+  resolvePaths: (cwd: string, paths: string[]) => ipcRenderer.invoke("fs:resolve", cwd, paths) as Promise<(string | null)[]>,
+  pathForFile: (f: File) => webUtils.getPathForFile(f),
   pickProject: () => ipcRenderer.invoke("project:pick") as Promise<Project | null>,
   onCmd: (fn: (c: MenuCmd) => void) => {
     const h = (_e: unknown, c: MenuCmd) => fn(c);

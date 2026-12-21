@@ -3,7 +3,7 @@ import { CircleAlert, CircleCheck, Info, PanelLeftClose, PanelLeftOpen, PanelRig
 import { AgentIcon, IconButton, StateIcon } from "./icons";
 import type { AgentStatus, Limits, MenuCmd, Project } from "../../shared/ipc";
 import Tooltip from "./Tooltip";
-import Terminal from "./Terminal";
+import Terminal, { termAction } from "./Terminal";
 import Sidebar from "./Sidebar";
 import StatusBar from "./StatusBar";
 import Panel from "./Panel";
@@ -17,6 +17,7 @@ export default function App() {
   const [info, setInfo] = useState<{ platform: string; home: string; cli: string | null } | null>(null);
   const [dbOpen, setDbOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeName>("navy");
+  const [fontSize, setFontSize] = useState(13);
   const [projects, setProjects] = useState<Project[]>([]);
   const [sidebar, setSidebar] = useState(true);
   const [panel, setPanel] = useState(true);
@@ -51,11 +52,11 @@ export default function App() {
     // Terminals are not restored across a reload, so any left in the pty host are orphans.
     window.kd.pty.killAll();
     Promise.all([window.kd.info(), window.kd.state.load()]).then(([i, s]) => {
-      setInfo(i); setProjects(s.projects); setSidebar(s.sidebar); setPanel(s.panel ?? true); setPanelWidth(s.panelWidth ?? 440); setSidebarWidth(s.sidebarWidth ?? 248); setTheme(s.theme ?? "navy"); loaded.current = true;
+      setInfo(i); setProjects(s.projects); setSidebar(s.sidebar); setPanel(s.panel ?? true); setPanelWidth(s.panelWidth ?? 440); setSidebarWidth(s.sidebarWidth ?? 248); setTheme(s.theme ?? "navy"); setFontSize(s.fontSize ?? 13); loaded.current = true;
       openTab(s.projects[0]?.path || i.home, "shell");
     });
   }, [openTab]);
-  useEffect(() => { if (loaded.current) window.kd.state.save({ projects, sidebar, panel, panelWidth, sidebarWidth, theme }); }, [projects, sidebar, panel, panelWidth, sidebarWidth, theme]);
+  useEffect(() => { if (loaded.current) window.kd.state.save({ projects, sidebar, panel, panelWidth, sidebarWidth, theme, fontSize }); }, [projects, sidebar, panel, panelWidth, sidebarWidth, theme, fontSize]);
   useEffect(() => { for (const [k, v] of Object.entries(cssVars(theme))) document.documentElement.style.setProperty(k, v); }, [theme]);
 
   const toast = useCallback((text: string, level?: "ok" | "err") => {
@@ -69,11 +70,31 @@ export default function App() {
   const closePopup = useCallback(() => setPopup((p) => { if (p) window.kd.pty.kill(p.id); return null; }), []);
 
   useEffect(() => {
-    const tick = () => { if (!document.hidden) window.kd.status().then(setStatus); };
+    // Read even while the window is hidden: a session that starts waiting raises a notification.
+    const tick = () => window.kd.status().then(setStatus);
     const lim = () => window.kd.limits().then(setLimits);
     tick(); lim();
     const a = setInterval(tick, 1000), b = setInterval(lim, 120000);
     return () => { clearInterval(a); clearInterval(b); };
+  }, []);
+
+  // The shell's folder as the pty host sees it (after a cd), so tabs, the sidebar and the panel follow it.
+  useEffect(() => window.kd.pty.on((m) => {
+    if (m.type === "cwd") setPanes((x) => (x[m.id] && x[m.id].cwd !== m.cwd ? { ...x, [m.id]: { ...x[m.id], cwd: m.cwd } } : x));
+  }), []);
+
+  // Closing or reloading the window asks first while Claude/Codex panes are open (main shows the dialog).
+  const agents = Object.values(panes).filter((p) => p.kind !== "shell").length;
+  useEffect(() => {
+    window.kd.setGuard(agents);
+    window.onbeforeunload = agents ? () => false : null;
+  }, [agents]);
+  // A file dropped outside a terminal is ignored instead of being opened by the window.
+  useEffect(() => {
+    const stop = (e: DragEvent) => e.preventDefault();
+    window.addEventListener("dragover", stop);
+    window.addEventListener("drop", stop);
+    return () => { window.removeEventListener("dragover", stop); window.removeEventListener("drop", stop); };
   }, []);
 
   const addProject = useCallback(async () => {
@@ -121,10 +142,36 @@ export default function App() {
     else if (c === "db") setDbOpen(true);
     else if (c === "addProject") addProject();
     else if (c === "theme:navy" || c === "theme:graphite") setTheme(c.slice(6) as ThemeName);
+    else if (c === "find" || c === "clear") { const id = popup?.id ?? (dbOpen ? null : tab?.focus); if (id) termAction(id, c); }
+    else if (c === "fontBigger") setFontSize((s) => Math.min(28, s + 1));
+    else if (c === "fontSmaller") setFontSize((s) => Math.max(9, s - 1));
+    else if (c === "fontReset") setFontSize(13);
     else if (c === "nextTab" && tabs.length) setActive(tabs[(i + 1) % tabs.length].id);
     else if (c === "prevTab" && tabs.length) setActive(tabs[(i - 1 + tabs.length) % tabs.length].id);
     else if (c.startsWith("tab")) { const t = tabs[Number(c.slice(3))]; if (t) setActive(t.id); }
-  }), [tabs, active, tab, focusedPane, info, openTab, splitFocused, closePane, addProject]);
+  }), [tabs, active, tab, focusedPane, info, openTab, splitFocused, closePane, addProject, popup, dbOpen]);
+
+  // OS notifications when a session starts waiting for you or finishes, unless you are already looking at it;
+  // the dock badge counts the sessions waiting.
+  const prevStatus = useRef<Record<string, AgentStatus>>({});
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
+  useEffect(() => {
+    const prev = prevStatus.current;
+    prevStatus.current = status;
+    const watching = document.hasFocus() ? tab?.focus : undefined;
+    for (const [id, s] of Object.entries(status)) {
+      const was = prev[id]?.state;
+      const p = panes[id];
+      if (!p || !was || id === watching) continue;
+      const what = was !== "waiting" && s.state === "waiting" ? "입력을 기다립니다" : was === "working" && s.state === "idle" ? "작업을 마쳤습니다" : null;
+      if (!what) continue;
+      const n = new Notification(KIND_LABEL[p.kind] + " · " + base(p.cwd), { body: what + (s.skill ? " · " + s.skill : "") });
+      n.onclick = () => { window.kd.focusWindow(); focusRef.current(id); };
+    }
+    const waiting = Object.values(status).filter((s) => s.state === "waiting").length;
+    window.kd.setBadge(waiting ? String(waiting) : "");
+  }, [status]);
 
   // Types a skill into this repo's Claude pane without Enter (bracketed paste), or opens one.
   const typeIntoClaude = (root: string, text: string) => {
@@ -219,7 +266,7 @@ export default function App() {
             return (
               <div key={p.id} className={"pane" + (tab?.focus === p.id && Object.keys(layout.out).length > 1 ? " focused" : "")}
                 style={r ? { left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) } : { display: "none" }}>
-                <Terminal id={p.id} cwd={p.cwd} startup={STARTUP[p.kind]} theme={theme} visible={vis} focused={owner?.focus === p.id}
+                <Terminal id={p.id} cwd={p.cwd} startup={STARTUP[p.kind]} theme={theme} fontSize={fontSize} visible={vis} focused={owner?.focus === p.id}
                   onFocus={() => focus(p.id)} onExit={() => closePane(p.id)} />
               </div>
             );

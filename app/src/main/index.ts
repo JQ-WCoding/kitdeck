@@ -1,14 +1,21 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, utilityProcess, type UtilityProcess, type MenuItemConstructorOptions } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, utilityProcess, type UtilityProcess, type MenuItemConstructorOptions } from "electron";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
-import type { AgentStatus, HostIn, HostOut, MenuCmd, Saved, SpawnOpts } from "../shared/ipc";
+import type { AgentStatus, Bounds, HostIn, HostOut, MenuCmd, Saved, SpawnOpts } from "../shared/ipc";
 
 let win: BrowserWindow | null = null;
 let host: UtilityProcess | null = null;
 const mac = process.platform === "darwin";
+// One kitdeck per user: a second launch would wipe the first one's session status and fight over the saved state.
+const primary = app.requestSingleInstanceLock();
+if (!primary) app.quit();
+app.on("second-instance", () => { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
+// Claude/Codex panes open in the window; closing or reloading asks first while there are any.
+let agentsOpen = 0;
+let bounds: Bounds | undefined;
 const statusDir = () => join(app.getPath("userData"), "status");
 const savedPath = () => join(app.getPath("userData"), "kitdeck-state.json");
 
@@ -25,7 +32,7 @@ function load(): Saved {
 }
 function save(s: Saved) {
   const p = savedPath(), tmp = p + ".tmp";
-  writeFileSync(tmp, JSON.stringify(s, null, 2));
+  writeFileSync(tmp, JSON.stringify({ ...s, bounds: bounds ?? s.bounds }, null, 2));
   renameSync(tmp, p);
 }
 
@@ -75,9 +82,17 @@ function menu(theme: string) {
   const send = (c: MenuCmd) => () => win?.webContents.send("cmd", c);
   const k = (macKey: string, otherKey: string) => (mac ? macKey : otherKey);
   const tabs: MenuItemConstructorOptions[] = Array.from({ length: 9 }, (_, i) => ({ label: "탭 " + (i + 1), accelerator: k("Cmd+", "Ctrl+Alt+") + (i + 1), click: send(`tab${i}` as MenuCmd), visible: false }));
-  const edit: MenuItemConstructorOptions = mac ? { role: "editMenu" } : { label: "편집", submenu: [
+  const termItems: MenuItemConstructorOptions[] = [
+    { type: "separator" },
+    { label: "찾기", accelerator: k("Cmd+F", "Ctrl+Shift+F"), click: send("find") },
+    { label: "화면 지우기", accelerator: k("Cmd+K", "Ctrl+Shift+L"), click: send("clear") },
+  ];
+  const edit: MenuItemConstructorOptions = mac ? { label: "편집", submenu: [
+    { role: "undo" }, { role: "redo" }, { type: "separator" },
+    { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }, ...termItems,
+  ] } : { label: "편집", submenu: [
     { label: "복사", accelerator: "Ctrl+Shift+C", role: "copy" }, { label: "붙여넣기", accelerator: "Ctrl+Shift+V", role: "paste" },
-    { label: "모두 선택", accelerator: "Ctrl+Shift+A", role: "selectAll" },
+    { label: "모두 선택", accelerator: "Ctrl+Shift+A", role: "selectAll" }, ...termItems,
   ] };
   const pickTheme = (t: "navy" | "graphite") => () => {
     win?.webContents.send("cmd", ("theme:" + t) as MenuCmd);
@@ -108,9 +123,15 @@ function menu(theme: string) {
       { label: "테마: Navy", type: "radio", checked: theme !== "graphite", click: pickTheme("navy") },
       { label: "테마: Graphite", type: "radio", checked: theme === "graphite", click: pickTheme("graphite") },
       { type: "separator" },
-      { role: "resetZoom", label: "글자 기본 크기" }, { role: "zoomIn", label: "글자 크게" }, { role: "zoomOut", label: "글자 작게" },
+      // Font size is the terminals' own; zooming the whole window would also blow up the sidebar and panel.
+      { label: "터미널 글자 기본 크기", accelerator: k("Cmd+0", "Ctrl+0"), click: send("fontReset") },
+      { label: "터미널 글자 크게", accelerator: k("Cmd+=", "Ctrl+="), click: send("fontBigger") },
+      { label: "터미널 글자 크게", accelerator: k("Cmd+Plus", "Ctrl+Plus"), click: send("fontBigger"), visible: false },
+      { label: "터미널 글자 작게", accelerator: k("Cmd+-", "Ctrl+-"), click: send("fontSmaller") },
       { type: "separator" },
-      { role: "reload", accelerator: k("Cmd+R", "Ctrl+Shift+R") }, { role: "toggleDevTools" }, { role: "togglefullscreen" },
+      // Reloading the window ends every terminal, so it has no shortcut outside a dev run.
+      ...(app.isPackaged ? [] : [{ role: "reload" as const, accelerator: k("Cmd+Shift+R", "Ctrl+Shift+R") }]),
+      { role: "toggleDevTools" }, { role: "togglefullscreen" },
     ] },
     // Windows' default window menu binds Ctrl+W to Close; only Minimize is kept there.
     mac ? { role: "windowMenu" } : { label: "창", submenu: [{ role: "minimize" }] },
@@ -122,16 +143,50 @@ function menu(theme: string) {
 const CHROME = { navy: { color: "#16202f", symbolColor: "#aab7c4" }, graphite: { color: "#18191b", symbolColor: "#b0b4ba" } };
 const overlay = (t?: string) => ({ ...CHROME[t === "graphite" ? "graphite" : "navy"], height: 38 });
 
+// A saved window position is used only while it still lands on a connected display.
+function onScreen(b?: Bounds): Bounds | undefined {
+  if (!b || !(b.width > 0 && b.height > 0)) return undefined;
+  const d = screen.getDisplayMatching(b).workArea;
+  const ok = b.x < d.x + d.width - 80 && b.x + b.width > d.x + 80 && b.y >= d.y - 20 && b.y < d.y + d.height - 80;
+  return ok ? b : undefined;
+}
+const openExternal = (url: string) => { if (/^(https?|mailto):/i.test(url)) shell.openExternal(url); };
+
 function createWindow() {
-  const theme = load().theme;
+  const saved = load();
+  const theme = saved.theme;
+  bounds = onScreen(saved.bounds);
   win = new BrowserWindow({
-    width: 1400, height: 900, minWidth: 720, minHeight: 480, show: false,
+    width: 1400, height: 900, ...(bounds || {}), minWidth: 720, minHeight: 480, show: false,
     backgroundColor: overlay(theme).color,
     titleBarStyle: mac ? "hiddenInset" : "hidden",
     trafficLightPosition: { x: 14, y: 13 },
     ...(mac ? {} : { titleBarOverlay: overlay(theme) }),
-    webPreferences: { preload: join(__dirname, "../preload/index.js"), sandbox: false, contextIsolation: true, nodeIntegration: false },
+    // Not throttled in the background, so an agent that starts waiting is noticed while the window is hidden.
+    webPreferences: { preload: join(__dirname, "../preload/index.js"), sandbox: false, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
   });
+  // Links (window.open from the terminal) go to the default browser; the window itself never navigates away,
+  // which also keeps a file dropped outside a terminal from replacing the app.
+  win.webContents.setWindowOpenHandler(({ url }) => { openExternal(url); return { action: "deny" }; });
+  win.webContents.on("will-navigate", (e, url) => { if (url !== win?.webContents.getURL()) { e.preventDefault(); openExternal(url); } });
+  // The renderer blocks unload while Claude/Codex panes are open; this asks whether to close (or reload) anyway.
+  win.webContents.on("will-prevent-unload", (e) => {
+    const r = dialog.showMessageBoxSync(win!, {
+      type: "warning", buttons: ["닫기", "취소"], defaultId: 1, cancelId: 1,
+      message: "Claude · Codex 세션 " + agentsOpen + "개가 열려 있습니다",
+      detail: "창을 닫으면 모든 터미널과 세션이 종료됩니다.",
+    });
+    if (r === 0) e.preventDefault();
+  });
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const keep = () => {
+    if (!win || win.isMinimized() || win.isFullScreen()) return;
+    bounds = win.getNormalBounds();
+    clearTimeout(t);
+    t = setTimeout(() => save(load()), 500);
+  };
+  win.on("resize", keep);
+  win.on("move", keep);
   win.once("ready-to-show", () => win?.show());
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL);
   else win.loadFile(join(__dirname, "../renderer/index.html"));
@@ -181,11 +236,25 @@ ipcMain.handle("fs:readText", (_e, path: string, tail?: number) => {
     return tail ? t.split("\n").slice(-tail).join("\n") : t;
   } catch { return null; }
 });
+ipcMain.on("guard:set", (_e, n: number) => { agentsOpen = n; });
+ipcMain.on("win:focus", () => { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
+ipcMain.on("badge:set", (_e, text: string) => { if (mac) app.dock?.setBadge(text); });
+ipcMain.on("shell:openExternal", (_e, url: string) => openExternal(url));
+// File paths printed in a terminal: which of the candidates exist (relative to the pane's folder, ~ for home).
+ipcMain.handle("fs:resolve", (_e, cwd: string, paths: string[]) => paths.map((p) => {
+  const abs = p.startsWith("~/") ? join(homedir(), p.slice(2)) : isAbsolute(p) ? p : resolve(cwd, p);
+  return existsSync(abs) ? abs : null;
+}));
+ipcMain.handle("shell:openPath", async (_e, path: string) => {
+  const err = await shell.openPath(path);
+  if (err) shell.showItemInFolder(path);
+  return err;
+});
 ipcMain.handle("project:pick", async () => {
   const r = await dialog.showOpenDialog(win!, { properties: ["openDirectory", "createDirectory"], title: "프로젝트 폴더" });
   if (r.canceled || !r.filePaths[0]) return null;
   return { path: r.filePaths[0], name: basename(r.filePaths[0]) };
 });
 
-app.whenReady().then(() => { menu(load().theme || "navy"); startHost(); createWindow(); });
+app.whenReady().then(() => { if (!primary) return; menu(load().theme || "navy"); startHost(); createWindow(); });
 app.on("window-all-closed", () => { host?.postMessage({ type: "killAll" }); setTimeout(() => { host?.kill(); app.quit(); }, 200); });
