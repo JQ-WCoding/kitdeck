@@ -10,7 +10,7 @@ A [Herdr](https://herdr.dev) layout and mods for repos that use the [devkit](htt
 
 - **devkit panel** (right): Overview, Rules (the router doc and `docs/rules` with backlinks), Skills, Work records (`.devkit/work`), Run (checkouts and run-app servers with logs) and Setup. Fold it with **⌥⌘B** or the **devkit** button in the tab bar.
 - **Sidebar**: Herdr's Spaces and Agents, with each devkit repo's setup score, tasks this week and servers up.
-- **Status bar** (under the terminal): what the focused Claude session is doing and which devkit skill it runs.
+- **Status bar** (under the terminal): what the focused Claude session is doing and which devkit skill it runs, and the plan limits: Claude Code's 5H/7D and each Codex limit, with the time to each reset.
 - **Themes**: `kitdeck-navy` (default) and `kitdeck-graphite`.
 
 The panel only reads files, `git` and local ports. Its buttons run Claude Code in a Herdr popup (`/devkit:setup`, `/devkit:run-app`, installing or updating devkit). The only writes to a repo are Archive and Empty archive on the Work records tab, each after a second click. Details: [herdr/RECIPE.md](herdr/RECIPE.md).
@@ -34,7 +34,7 @@ git clone https://github.com/JQ-WCoding/kitdeck.git; cd kitdeck
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The script copies the mods, themes and layout into `~/.config/herdr-app` (`HERDR_APP_HOME` overrides), adds the fold key, installs the devkit plugin when it is missing and switches Herdr to the `kitdeck` layout (switch layouts with **⌘⇧L**).
+The script copies the mods, themes and layout into `~/.config/herdr-app` (`HERDR_APP_HOME` overrides), adds the fold key, installs the devkit plugin when it is missing, sets Claude Code's `statusLine` to `kitdeck --statusline` when none is set (Claude Code hands its plan limits only to a status line command) and switches Herdr to the `kitdeck` layout (switch layouts with **⌘⇧L**).
 
 The panel reads the repo through the `kitdeck` CLI. With Rust (`cargo`) the script builds it; without it, the panel shows **kitdeck CLI 받기**, which downloads the build for your machine from the latest release.
 

@@ -1,20 +1,21 @@
 #!/bin/sh
 # Installs kitdeck into Herdr: the kitdeck CLI (the panel's data), the two Herdr mods,
-# the themes and the "kitdeck" layout, and Claude Code's devkit plugin.
+# the themes and the "kitdeck" layout, Claude Code's devkit plugin, and Claude Code's status line when none is set
+# (it caches the plan limits the status bar shows).
 # Run again to update; it overwrites the kitdeck mods, themes and layout in Herdr's folder.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 herdr="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 
 [ -d "$herdr" ] || { echo "Herdr's folder $herdr is missing: install Herdr and open it once."; exit 1; }
-echo "1/3 kitdeck CLI"
+echo "1/4 kitdeck CLI"
 if command -v cargo >/dev/null 2>&1; then
   cargo install --locked --force --path "$here/cli"
 else
   echo "cargo not found: skipped. The kitdeck panel offers to download the CLI (kitdeck CLI 받기)."
 fi
 
-echo "2/3 Herdr mods, themes, layout"
+echo "2/4 Herdr mods, themes, layout"
 mkdir -p "$herdr/mods" "$herdr/themes" "$herdr/layouts"
 for mod in kitdeck kitdeck-side kitdeck-tabs kitdeck-status; do
   rm -rf "$herdr/mods/$mod"
@@ -31,7 +32,7 @@ keys.setdefault("layout:kitdeck", {})["cmd-alt-b"] = {"command": "layout.toggle"
 json.dump(keys, open(path, "w"), indent=2, ensure_ascii=False)
 PY
 
-echo "3/3 devkit plugin"
+echo "3/4 devkit plugin"
 if ! command -v claude >/dev/null 2>&1; then
   echo "Claude Code is missing. After installing it run: claude plugin install devkit --marketplace JQ-WCoding/devkit"
 elif claude plugin list 2>/dev/null | grep -q 'devkit@'; then
@@ -39,6 +40,24 @@ elif claude plugin list 2>/dev/null | grep -q 'devkit@'; then
 else
   claude plugin install devkit --marketplace JQ-WCoding/devkit
 fi
+
+echo "4/4 Claude Code status line"
+# Claude Code passes its plan limits (5H/7D) only to a status line command; kitdeck --statusline caches them for the
+# status bar and prints the model and 5H/7D use. An existing statusLine is left alone.
+cli="$HOME/.cargo/bin/kitdeck"; [ -x "$cli" ] || cli="$herdr/bin/kitdeck"
+python3 -I - "$HOME/.claude/settings.json" "$cli" <<'PY'
+import json, os, sys
+path, cli = sys.argv[1], sys.argv[2]
+settings = json.load(open(path)) if os.path.exists(path) else {}
+line = settings.get("statusLine")
+if line and "kitdeck" not in json.dumps(line):
+    print("statusLine is already set: kept. For Claude's limits in the status bar, set its command to: " + cli + " --statusline")
+else:
+    settings["statusLine"] = {"type": "command", "command": json.dumps(cli) + " --statusline"}
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    json.dump(settings, open(path, "w"), indent=2, ensure_ascii=False)
+    print("statusLine set in " + path)
+PY
 
 if command -v herdr-app >/dev/null 2>&1; then herdr-app do layout.switch --name kitdeck >/dev/null 2>&1 || true; fi
 echo "Done. In Herdr, pick the kitdeck layout with Cmd+Shift+L."

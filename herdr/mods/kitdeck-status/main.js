@@ -1,6 +1,7 @@
 // kitdeck status bar, under the terminal: what the focused Claude session is doing (Herdr's agent status plus
 // the devkit skill or agent devkit's hook writes to ~/.local/state/kitdeck/status/<terminal>.json), how many
-// other sessions work or wait, and whether devkit's status link is on (devkit 0.20.2+).
+// other sessions work or wait, and whether devkit's status link is on (devkit 0.20.2+). On the right, the plan limits
+// from `kitdeck --limits`: Claude Code's 5H/7D (cached by the `kitdeck --statusline` status line) and each Codex limit.
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { exec, readTextFile, focused, panes, agents, theme, home, appHome, window as win } from "herdr";
@@ -17,6 +18,9 @@ async function findCli() {
 const MIN = [0, 20, 2];
 const WORD = { working: "작업 중", blocked: "입력 기다림", done: "완료", idle: "쉬는 중" };
 const newer = (v) => { const p = String(v || "").split(".").map(Number); for (let i = 0; i < 3; i++) { if ((p[i] || 0) !== MIN[i]) return (p[i] || 0) > MIN[i]; } return true; };
+// A limit window as "5H 24% ↻2h10m": label from its length, colour from its use, the reset as a countdown.
+const span = (s) => { const d = Math.max(0, s - Math.floor(Date.now() / 1000)); return d < 3600 ? Math.ceil(d / 60) + "m" : d < 86400 ? Math.floor(d / 3600) + "h" + (Math.floor(d / 60) % 60 ? (Math.floor(d / 60) % 60) + "m" : "") : Math.floor(d / 86400) + "d" + (Math.floor(d / 3600) % 24 ? (Math.floor(d / 3600) % 24) + "h" : ""); };
+const winLabel = (mins) => mins == null ? "" : mins % 1440 === 0 ? mins / 1440 + "D" : mins % 60 === 0 ? mins / 60 + "H" : mins + "m";
 const ago = (s) => { const d = Math.max(0, Math.floor(Date.now() / 1000) - s); return d < 60 ? "방금" : d < 3600 ? Math.floor(d / 60) + "분째" : Math.floor(d / 3600) + "시간째"; };
 
 export default class KitdeckStatus extends View {
@@ -26,6 +30,9 @@ export default class KitdeckStatus extends View {
     this.read(cx);
     cx.timer.every(1000, (cx) => { if (win()?.visible !== false) this.read(cx); });
     cx.timer.every(60000, (cx) => this.loadDevkit(cx));
+    this.limits = undefined;
+    this.loadLimits(cx);
+    cx.timer.every(120000, (cx) => { if (win()?.visible !== false) this.loadLimits(cx); });
   }
   loadDevkit(cx) {
     cx.spawn(async (cx) => {
@@ -33,6 +40,42 @@ export default class KitdeckStatus extends View {
       catch (_e) { this.devkit = null; }
       cx.notify();
     });
+  }
+  loadLimits(cx) {
+    cx.spawn(async (cx) => {
+      try { const cli = await findCli(); const r = cli ? await exec(cli, ["--limits"]) : null; this.limits = r?.code === 0 ? JSON.parse(r.stdout) : null; }
+      catch (_e) { this.limits = null; }
+      cx.notify();
+    });
+  }
+  limitEl(t, label, used, resets) {
+    const c = used >= 85 ? t.ansi1 : used >= 60 ? t.ansi3 : t.ansi2;
+    return h_flex().gap(4).items_center().flex_none()
+      .child(div().text_color(t.dim).child(label))
+      .child(div().text_color(c).child(Math.round(used) + "%"))
+      .when(!!resets, (e) => e.child(div().text_color(t.dim).child("↻" + span(resets))));
+  }
+  limitsEl(t) {
+    const l = this.limits;
+    if (!l) return null;
+    const row = h_flex().gap(10).items_center().flex_none();
+    const group = (name, items, tip) => {
+      if (!items.length) return;
+      const g = h_flex().id("kitdeck-limits-" + name).gap(6).items_center().flex_none().child(div().text_color(t.muted).child(name));
+      for (const it of items) g.child(it);
+      row.child(tip ? g.tooltip(tip) : g);
+    };
+    const cw = l.claude?.windows || {};
+    const claude = [["five_hour", "5H"], ["seven_day", "7D"]].filter(([k]) => cw[k]).map(([k, lb]) => this.limitEl(t, lb, cw[k].used, cw[k].resets_at));
+    group("Claude", claude, l.claude?.updated_at ? "Claude Code 상태줄이 " + ago(l.claude.updated_at).replace("째", " 전") + " 받은 값" : null);
+    if (!l.claude) row.child(div().id("kitdeck-limits-claude").text_color(t.dim).tooltip("Claude 한도는 Claude Code의 statusLine을 kitdeck --statusline 으로 두면 보입니다").child("Claude 한도 –"));
+    const codex = [];
+    for (const lim of l.codex?.limits || []) {
+      const tag = lim.id === "codex" ? "" : (lim.model || lim.name || lim.id) + " ";
+      for (const w of [lim.primary, lim.secondary].filter((w) => w && w.used != null).sort((a, b) => (a.window_mins ?? 0) - (b.window_mins ?? 0))) codex.push(this.limitEl(t, tag + winLabel(w.window_mins), w.used, w.resets_at));
+    }
+    group("Codex", codex, l.codex?.plan ? "Codex 플랜: " + l.codex.plan : null);
+    return row;
   }
   read(cx) {
     const term = focused()?.terminal ?? null;
@@ -65,7 +108,9 @@ export default class KitdeckStatus extends View {
     const others = all.filter((a) => !a.focused);
     const busy = others.filter((a) => a.status === "working").length, wait = others.filter((a) => a.status === "blocked").length;
     const on = this.devkit && newer(this.devkit);
+    const lim = this.limitsEl(t);
     const right = h_flex().gap(12).items_center().flex_none()
+      .when(!!lim, (e) => e.child(lim))
       .when(busy > 0, (e) => e.child(h_flex().gap(5).items_center().child(div().size(6).rounded_full().bg(t.working)).child("다른 세션 작업 " + busy)))
       .when(wait > 0, (e) => e.child(h_flex().gap(5).items_center().child(div().size(6).rounded_full().bg(t.blocked)).child("기다림 " + wait)))
       .child(h_flex().gap(5).items_center()

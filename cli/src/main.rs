@@ -1,15 +1,21 @@
 use std::path::PathBuf;
 
+mod limits;
+
 const HELP: &str = "kitdeck - print a repo's devkit state as JSON (schema kitdeck/1)
 
 Usage: kitdeck [--json] [-C <path>]
        kitdeck --plugin
+       kitdeck --limits
+       kitdeck --statusline
        kitdeck -C <repo> --archive <task id>...
        kitdeck -C <repo> --purge-archive
 
   -C, --path <path>  repo to read (default: the current directory; a worktree resolves to its main checkout)
       --json         accepted for clarity; JSON is the only output
       --plugin       the installed devkit plugin (version, skills) as JSON, or null
+      --limits       plan limits as JSON: Claude Code's (cached by --statusline) and Codex's (asked from codex app-server)
+      --statusline   a Claude Code statusLine command: caches its rate_limits for --limits and prints the model and 5H/7D use
       --archive <id> move .devkit/work/<id> to .devkit/archive/<id> (repeatable); prints how many moved
       --purge-archive  delete .devkit/archive (the archived task folders); prints how many were there
   -h, --help         this help
@@ -28,6 +34,14 @@ fn main() {
         match a.as_str() {
             "--json" => {}
             "--plugin" => plugin = true,
+            "--limits" => {
+                limits::print_limits();
+                return;
+            }
+            "--statusline" => {
+                limits::statusline();
+                return;
+            }
             "--purge-archive" => purge = true,
             "--archive" => match args.next() {
                 Some(id) => archive.push(id),
