@@ -8,7 +8,7 @@ A Herdr layout for repos that use the [devkit](https://github.com/JQ-WCoding/dev
 
 Left to right over a navy gradient (`themes/kitdeck-navy.json`), each region a rounded card (radius 11, 1px `border`, 8px gaps):
 
-- **Sidebar** (268px, `kitdeck-side`): Herdr's Spaces and Agents lists. Under a space whose repo uses devkit, one dim line: `세팅 2/2 · 이번 주 작업 3 · ▲1` (required setup done, tasks touched this week, services up).
+- **Sidebar** (268px, `kitdeck-side`): Herdr's Spaces and Agents lists. Its top-left button hides it like Cmd+B (the layout option Sidebar button: Fold to rail keeps a narrow rail instead); the tab bar's button brings it back. Under a space whose repo uses devkit, one dim line: `세팅 2/2 · 이번 주 작업 3 · ▲1` (required setup done, tasks touched this week, services up).
 - **Terminal** (`kitdeck-tabs` tab bar, then the terminals): the tab bar has a **devkit** button that shows or hides the panel. Under the terminal a 26px status bar (`kitdeck-status`): what the focused Claude session is doing and which devkit skill it runs, how many other sessions work or wait, the plan limits (`Claude 5H 24% ↻2h10m 7D 41% …  Codex 7D 14% ↻6d3h`, green under 60%, yellow, red from 85%) and `devkit 0.20.2 · 연동 켜짐`.
 - **Panel** (`kitdeck`, about 420px, drag its left edge; ⌥⌘B folds it): the focused terminal's repo. Header: repo name, path, chips (branch, setup score, tasks this week, worktrees, servers up). Six icon tabs over a filter box, a list, and a preview under it:
   - Overview: what is running and what needs a look.
