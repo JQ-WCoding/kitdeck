@@ -96,7 +96,7 @@ export default class KitdeckStatus extends View {
     const st = this.st;
     const color = { working: t.working, blocked: t.blocked, done: t.done, idle: t.idle }[status] || t.dim;
     const left = h_flex().gap(8).items_center().min_w(0).flex_1();
-    if (!status) left.child(div().text_color(t.dim).child(term ? "Claude 세션이 아닙니다" : "터미널을 선택하세요"));
+    if (!status) left.child(div().text_color(t.dim).child(term ? "에이전트 세션 상태가 없습니다" : "터미널을 선택하세요"));
     else {
       left.child(div().size(7).rounded_full().flex_none().bg(color))
         .child(div().flex_none().text_color(t.foreground).child(st?.state === "waiting" ? "입력 기다림" : WORD[status] || status));

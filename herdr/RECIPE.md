@@ -13,7 +13,7 @@ Left to right over a navy gradient (`themes/kitdeck-navy.json`), each region a r
 - **Panel** (`kitdeck`, about 420px, drag its left edge; ⌥⌘B folds it): the focused terminal's repo. Header: repo name, path, chips (branch, setup score, tasks this week, worktrees, servers up). Six icon tabs over a filter box, a list, and a preview under it:
   - Overview: what is running and what needs a look.
   - Rules: the router doc and `docs/rules` as a tree from the router, each with how Claude loads it (always, on demand, not linked); the preview lists backlinks and links as chips and renders the doc; **전체 보기** opens it in a large popup.
-  - Skills: devkit's and the repo's own skills; **Claude에 입력** types the command into the repo's Claude session without Enter.
+  - Skills: devkit's and the repo's own skills; **세션에 입력** types the command into the repo's Claude Code or Codex session without Enter, in that agent's notation (`/devkit:<name>` or `$devkit:<name>`).
   - Work records: each `.devkit/work` task as a record (what ran, verdict, commit), with archive and empty-archive (two clicks each).
   - Run: each checkout (main and worktrees) with its run-app servers and live logs.
   - Setup: the required setup (router doc, docs/rules, devkit itself) and what each skill makes on first use.

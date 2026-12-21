@@ -10,18 +10,19 @@ import type { Item, Plugin, Snap } from "./devkit/model.js";
 import Markdown from "./Markdown";
 
 // The devkit panel: what devkit knows about the focused terminal's repo (`kitdeck --json`), ported from the
-// Herdr kitdeck mod. Actions that need Claude run in a popup terminal or are typed into a Claude pane.
+// Herdr kitdeck mod. Setup and run-app actions run Claude Code in a popup terminal; skill commands are typed into
+// the repo's Claude Code or Codex pane in that agent's notation.
 type Props = {
   cwd: string | null; platform: string;
   onPopup: (label: string, command: string, cwd: string) => void;
-  onTypeClaude: (root: string, text: string) => void;
+  onTypeAgent: (root: string, cmd: { claude: string; codex?: string | null }) => void;
   onOpenAgent: (cwd: string, kind: "claude" | "codex") => void;
   onToast: (text: string, level?: "ok" | "err") => void;
   onClose: () => void;
 };
 const col = (c?: string) => (c ? "var(--" + c + ")" : undefined);
 const explanations: Record<string, string> = {
-  "항상": "세션을 시작할 때 읽는 문서", "필요 시": "필요할 때 링크를 따라 읽는 문서",
+  "항상": "세션을 시작할 때 읽는 라우터 문서 (@ 가져오기는 Claude Code만 함께 읽음)", "필요 시": "필요할 때 링크를 따라 읽는 문서",
   "연결 없음": "라우터에서 연결되지 않아 읽지 못할 수 있는 문서", "직접 실행": "사용자가 직접 호출할 때만 실행하는 스킬",
   PASS: "통과", FAIL: "실패", PART: "일부만 확인됨", PARTIAL: "일부만 확인됨",
 };
@@ -48,7 +49,7 @@ const tabIcons: Record<string, LucideIcon> = {
   "list-checks": ListChecks, server: Server, settings: Settings,
 };
 
-export default function Panel({ cwd, platform, onPopup, onTypeClaude, onOpenAgent, onToast, onClose }: Props) {
+export default function Panel({ cwd, platform, onPopup, onTypeAgent, onOpenAgent, onToast, onClose }: Props) {
   const [snap, setSnap] = useState<Snap | null>(null);
   const [plugin, setPlugin] = useState<Plugin | undefined>(undefined);
   const [err, setErr] = useState<string | null>(null);
@@ -122,7 +123,7 @@ export default function Panel({ cwd, platform, onPopup, onTypeClaude, onOpenAgen
   const act = (cmd: string) => onPopup(cmd, "claude '" + cmd + "'", root);
   const devkit = (need: "install" | "update") => {
     onPopup("devkit " + (need === "install" ? "설치" : "업데이트"), M.DEVKIT_CMD[need].join(platform === "win32" ? "; " : " && "), root);
-    onToast("설치가 끝나면 열린 Claude 세션을 다시 시작하세요");
+    onToast("설치가 끝나면 열린 Claude Code 세션을 다시 시작하세요. Codex는 codex plugin add devkit@devkit 으로 따로 설치합니다");
   };
 
   const close = <IconButton icon={PanelRight} tip={"devkit 패널 닫기 (" + (platform === "darwin" ? "⌥⌘B" : "Ctrl+Alt+B") + ")"} onClick={onClose} />;
@@ -171,7 +172,7 @@ export default function Panel({ cwd, platform, onPopup, onTypeClaude, onOpenAgen
           <span className="l2" data-tip={"문서 경로 · " + d.path}>{rel + (d.summary ? " · " + d.summary : "")}</span></span>
         <span className="side dim small" data-tip={"링크한 문서 " + d.links.length + "개"}>{d.links.length ? d.links.length + " →" : ""}</span></>;
     } else if (it.kind === "skill") {
-      body = <>{it.proj ? <FileText className="muted" aria-label="프로젝트 스킬" /> : <WandSparkles className="muted" aria-label="devkit 스킬" />}<span className="lines"><span className="l1 mono" data-tip={"스킬 명령 · " + it.cmd}>{it.cmd} {d.user_only ? <Pill label="직접 실행" c="ansi3" /> : null}</span><span className="l2">{d.description || ""}</span></span></>;
+      body = <>{it.proj ? <FileText className="muted" aria-label="프로젝트 스킬" /> : <WandSparkles className="muted" aria-label="devkit 스킬" />}<span className="lines"><span className="l1 mono" data-tip={"스킬 명령 · Claude Code " + it.cmd + (it.codex ? " · Codex " + it.codex : " (Claude Code 전용)")}>{it.cmd}{it.codex ? <span className="dim"> · {it.codex}</span> : null} {d.user_only ? <Pill label="직접 실행" c="ansi3" /> : null}</span><span className="l2">{d.description || ""}</span></span></>;
     } else if (it.kind === "wt") {
       const ch = d.changes == null ? ["폴더 없음", "ansi1"] : d.changes ? ["±" + d.changes, "ansi3"] : [<Check aria-label="변경 없음" />, "ansi2"] as const;
       const up = it.svcs.filter((v: { up: boolean }) => v.up).length;
@@ -242,18 +243,18 @@ export default function Panel({ cwd, platform, onPopup, onTypeClaude, onOpenAgen
         {s && tab === "setup" ? (() => {
           const need = M.devkitNeed(plugin);
           return need && plugin !== undefined
-            ? <div className="btns"><button className="btn primary" onClick={() => devkit(need)}>{need === "install" ? "devkit 설치" : "devkit 업데이트"}</button></div>
-            : <div className="btns"><button className="btn" onClick={() => act("/devkit:setup")}>{M.setupGaps(s, plugin) ? "빠진 세팅 채우기" : "세팅 다시 보기"}</button></div>;
+            ? <div className="btns"><button className="btn primary" data-tip="Claude Code용 devkit 플러그인" onClick={() => devkit(need)}>{need === "install" ? "devkit 설치" : "devkit 업데이트"}</button></div>
+            : <div className="btns"><button className="btn" data-tip="Claude Code에서 /devkit:setup 실행" onClick={() => act("/devkit:setup")}>{M.setupGaps(s, plugin) ? "빠진 세팅 채우기" : "세팅 다시 보기"}</button></div>;
         })() : null}
         {s && tab === "run" ? (() => {
           const up = s.services.some((v: { up: boolean }) => v.up);
-          return <div className="btns"><button className="btn" data-tip={up ? "앱 멈추기" : "앱 띄우기"} onClick={() => act(up ? "/devkit:run-app down" : "/devkit:run-app up")}>{up ? <Square /> : <Play />}{up ? "앱 멈추기" : "앱 띄우기"}</button></div>;
+          return <div className="btns"><button className="btn" data-tip={"Claude Code에서 /devkit:run-app " + (up ? "down" : "up") + " 실행"} onClick={() => act(up ? "/devkit:run-app down" : "/devkit:run-app up")}>{up ? <Square /> : <Play />}{up ? "앱 멈추기" : "앱 띄우기"}</button></div>;
         })() : null}
-        {tab === "rules" ? <div className="dim small legend"><Pill label="항상" c="accent" /> 시작 때 읽힘 <Pill label="필요 시" c="ansi6" /> 필요할 때 <Pill label="연결 없음" c="ansi3" /> 안 읽힐 수 있음</div> : null}
+        {tab === "rules" ? <div className="dim small legend"><Pill label="항상" c="accent" /> 처음에 읽음 <Pill label="필요 시" c="ansi6" /> 링크를 따라 읽음 <Pill label="연결 없음" c="ansi3" /> 안 읽힐 수 있음</div> : null}
       </div>
       <div className="klist">{s ? (list.length ? list : <div className="empty"><Inbox aria-label={filter ? "검색 결과 없음" : "표시할 항목 없음"} />{filter ? "필터와 일치하는 항목이 없습니다" : "표시할 항목이 없습니다"}</div>) : <div className="empty"><LoaderCircle aria-label="목록을 불러오는 중" />불러오는 중…</div>}</div>
       <div className="kprev">{target ? <Preview it={target} snap={s} root={root} plugin={plugin} readText={readText} arm={arm} armOr={armOr} archive={archive}
-        onTypeClaude={onTypeClaude} onOpenAgent={onOpenAgent} jumpDoc={(p) => { setSel((x) => ({ ...x, [root + "|rules"]: "d:" + p })); pick("rules"); }} /> : null}</div>
+        onTypeAgent={onTypeAgent} onOpenAgent={onOpenAgent} jumpDoc={(p) => { setSel((x) => ({ ...x, [root + "|rules"]: "d:" + p })); pick("rules"); }} /> : null}</div>
     </aside>
   );
 }
@@ -265,9 +266,9 @@ function Lines({ a, b, tip }: { a: string; b?: string; tip?: string }) {
 type PrevProps = {
   it: Item; snap: Snap; root: string; plugin: Plugin | undefined; readText: (p: string, tail?: number) => string | null | undefined;
   arm: string | null; armOr: (id: string, fn: () => void) => void; archive: (ids: string[]) => void;
-  onTypeClaude: (root: string, text: string) => void; onOpenAgent: (cwd: string, kind: "claude" | "codex") => void; jumpDoc: (p: string) => void;
+  onTypeAgent: Props["onTypeAgent"]; onOpenAgent: (cwd: string, kind: "claude" | "codex") => void; jumpDoc: (p: string) => void;
 };
-function Preview({ it, snap, root, plugin, readText, arm, armOr, archive, onTypeClaude, onOpenAgent, jumpDoc }: PrevProps) {
+function Preview({ it, snap, root, plugin, readText, arm, armOr, archive, onTypeAgent, onOpenAgent, jumpDoc }: PrevProps) {
   const d = it.d;
   const Loc = ({ p }: { p: string }) => <div className="loc mono">{p}</div>;
   const fields: Record<string, string> = { branch: "브랜치", HEAD: "현재 커밋", mode: "실행 방식", port: "서버 포트", pid: "프로세스 ID", open: "접속 위치", commit: "실행한 커밋" };
@@ -297,14 +298,14 @@ function Preview({ it, snap, root, plugin, readText, arm, armOr, archive, onType
       <h3>{d.title || d.name}</h3>
       <div className="chips"><Chip tip={"문서 종류 · " + (M.GROUP[d.group] || d.group)} c={M.DOCCOLOR[d.group] || "dim"}>{M.GROUP[d.group] || d.group}</Chip>{!back.length && d.group !== "router" ? <Chip c="ansi3">연결하는 문서 없음</Chip> : null}</div>
       <Loc p={d.path} />
-      {rel("여기를 연결한 문서", back)}{rel("@ 가져오기 (함께 읽힘)", byPath(d.imports || []))}{rel("링크 (필요할 때 열림)", byPath(d.links))}
+      {rel("여기를 연결한 문서", back)}{rel("@ 가져오기 (Claude Code가 함께 읽음)", byPath(d.imports || []))}{rel("링크 (필요할 때 따라 읽음)", byPath(d.links))}
       <Markdown text={readText(d.path)} />
     </div>;
   }
   if (it.kind === "wt") return <div className="prev">
     <h3>{M.base(d.path)} {d.current ? <Chip tip="현재 터미널의 워크트리">현재 위치</Chip> : null}</h3><Loc p={d.path} />
     <Kv pairs={[["branch", d.branch || "-"], ["HEAD", d.head], ["변경", d.changes == null ? "폴더 없음 (git worktree prune)" : d.changes]]} />
-    {d.changes != null ? <div className="btns"><button className="btn primary" data-tip="이 워크트리에서 Claude Code 시작" onClick={() => onOpenAgent(d.path, "claude")}><agentIcons.claude />이 worktree에서 Claude</button><button className="btn" data-tip="이 워크트리에서 Codex 시작" onClick={() => onOpenAgent(d.path, "codex")}><agentIcons.codex />Codex</button></div> : null}
+    {d.changes != null ? <div className="btns"><button className="btn primary" data-tip="이 워크트리에서 Claude Code 시작" onClick={() => onOpenAgent(d.path, "claude")}><agentIcons.claude />Claude</button><button className="btn" data-tip="이 워크트리에서 Codex 시작" onClick={() => onOpenAgent(d.path, "codex")}><agentIcons.codex />Codex</button></div> : null}
   </div>;
   if (it.kind === "svc") return <div className="prev">
     <h3>{d.instance}/{d.name}</h3><div className="chips"><Chip tip={d.up ? "서버 실행 중" : "서버 멈춤"} c={d.up ? "ansi2" : "dim"}>{d.up ? "실행 중" : "멈춤"}</Chip></div>
@@ -312,10 +313,10 @@ function Preview({ it, snap, root, plugin, readText, arm, armOr, archive, onType
     {d.log ? <><Loc p={d.log} /><pre className="mono box">{readText(d.log, 300) ?? "…"}</pre></> : null}
   </div>;
   if (it.kind === "skill") return <div className="prev">
-    <h3 className="mono">{it.cmd}</h3>
+    <h3 className="mono">{it.cmd}{it.codex ? <span className="dim" data-tip="Codex에서 부르는 표기"> · {it.codex}</span> : null}</h3>
     <div className="chips"><Chip tip={it.proj ? "이 프로젝트에서 제공하는 스킬" : "devkit 스킬 · 버전 " + (plugin?.version || "미상")}>{it.proj ? "프로젝트 스킬" : "devkit " + (plugin ? plugin.version : "")}</Chip>{d.user_only ? <Chip c="ansi3">직접 호출할 때만</Chip> : null}</div>
     <div className="muted">{d.description || ""}</div>
-    <div className="box row"><button className="btn primary" data-tip="Claude Code 세션에 스킬 명령 입력" onClick={() => onTypeClaude(root, it.cmd + " ")}><agentIcons.claude />Claude에 입력</button>
+    <div className="box row"><button className="btn primary" data-tip={it.codex ? "이 저장소의 Claude Code · Codex 세션에 스킬 명령 입력 (Enter 없이)" : "이 저장소의 Claude Code 세션에 스킬 명령 입력 (Enter 없이) — .claude/skills 스킬은 Codex가 읽지 않습니다"} onClick={() => onTypeAgent(root, { claude: it.cmd + " ", codex: it.codex ? it.codex + " " : null })}>세션에 입력</button>
       <div className="small">{d.hint ? <div className="mono">{it.cmd} {d.hint}</div> : null}<div className="dim">인자를 붙이고 Enter는 직접 누릅니다.</div></div></div>
     {d.path ? <><Loc p={d.path} /><Markdown text={readText(d.path)} /></> : null}
   </div>;

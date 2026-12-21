@@ -184,20 +184,22 @@ export default class Kitdeck extends View {
   act(cmd, cx) { this.popup(["claude", cmd], cmd, "idle", cx); }
   devkit(need, cx) {
     this.popup(keepOnFail(M.DEVKIT_CMD[need].join(" && ")), "devkit " + (need === "install" ? "설치" : "업데이트"), "exit", cx);
-    notify({ title: "devkit", body: "설치가 끝나면 열린 Claude 세션을 다시 시작하세요", level: "info" });
+    notify({ title: "devkit", body: "설치가 끝나면 열린 Claude Code 세션을 다시 시작하세요. Codex는 codex plugin add devkit@devkit 으로 따로 설치합니다", level: "info" });
   }
-  // Types a command into this repo's Claude session without Enter (bracketed paste through the clipboard).
-  typeIntoClaude(text, cx) {
+  // Types a skill command into this repo's Claude Code or Codex session without Enter (bracketed paste through the
+  // clipboard), in that agent's notation (cmd.claude /devkit:x, cmd.codex $devkit:x); Claude Code opens when there is none.
+  typeIntoAgent(cmd, cx) {
     const root = this.root();
-    const ps = panes().filter((p) => p.terminal && /claude/i.test(p.app || "") && p.cwd && root && p.cwd.indexOf(root) === 0);
+    const isCodex = (p) => /codex/i.test(p.app || "");
+    const ps = panes().filter((p) => p.terminal && (/claude/i.test(p.app || "") || (cmd.codex && isCodex(p))) && p.cwd && root && p.cwd.indexOf(root) === 0);
     const p = ps.find((x) => x.focused) || ps[0];
     if (!p) {
       run("tab.new", { folder: root, argv: ["claude"] });
-      notify({ title: "Claude 세션을 열었습니다", body: "Claude가 뜨면 버튼을 한 번 더 누르세요", level: "info" });
+      notify({ title: "Claude Code를 열었습니다", body: "이 저장소에 열린 에이전트 세션이 없었습니다. 준비되면 버튼을 한 번 더 누르세요", level: "info" });
       return;
     }
     const old = cx.read_from_clipboard();
-    cx.write_to_clipboard(text);
+    cx.write_to_clipboard(isCodex(p) ? cmd.codex : cmd.claude);
     run("pane.focus", { pane: p.pane });
     run("terminal.paste");
     cx.timer.after(1500, (cx) => cx.write_to_clipboard(old ?? ""));
@@ -312,8 +314,8 @@ export default class Kitdeck extends View {
       box.child(h_flex().child(this.button(t, "kd-run", h_flex().gap(6).items_center().child(icon(up ? "x" : "play", 13, t.foreground)).child(up ? "앱 멈추기" : "앱 띄우기"), (_e, cx) => this.act(up ? "/devkit:run-app down" : "/devkit:run-app up", cx))));
     } else if (this.tab === "rules") {
       box.child(h_flex().gap(8).items_center().text_size(11).text_color(t.dim)
-        .child(this.pill(t, "항상", "accent")).child("시작 때 읽힘")
-        .child(this.pill(t, "필요 시", "ansi6")).child("필요할 때")
+        .child(this.pill(t, "항상", "accent")).child("처음에 읽음")
+        .child(this.pill(t, "필요 시", "ansi6")).child("링크를 따라 읽음")
         .child(this.pill(t, "연결 없음", "ansi3")).child("안 읽힐 수 있음"));
     }
     return box;
@@ -357,7 +359,7 @@ export default class Kitdeck extends View {
     if (it.kind === "skill") {
       return [icon(it.proj ? "file-text" : "wand-sparkles", 14, t.muted),
         v_flex().flex_1().min_w(0).gap(1)
-          .child(h_flex().gap(6).child(div().text_size(13).text_color(t.foreground).font_family(settings().font_family ?? "Menlo").child(it.cmd))
+          .child(h_flex().gap(6).child(div().text_size(13).text_color(t.foreground).font_family(settings().font_family ?? "Menlo").child(it.cmd + (it.codex ? " · " + it.codex : "")))
             .when(!!d.user_only, (e) => e.child(this.pill(t, "직접 실행", "ansi3"))))
           .child(div().truncate().text_size(12).text_color(t.muted).child(d.description || ""))];
     }
@@ -406,9 +408,9 @@ export default class Kitdeck extends View {
     });
     if (!its.length) {
       const hint = this.filter ? "찾는 항목이 없습니다." : !this.snap ? "…" :
-        this.tab === "tasks" ? "분석 기록이 없습니다. /devkit:analyze 를 실행할 때마다 여기 쌓입니다." :
+        this.tab === "tasks" ? "분석 기록이 없습니다. analyze 스킬을 실행할 때마다 여기 쌓입니다." :
         this.tab === "overview" ? "보고할 것이 없습니다. 변경·실행 중인 것·확인할 것 모두 없음." :
-        this.tab === "rules" ? "CLAUDE.md 나 docs/rules 가 없습니다. /devkit:setup 으로 만듭니다." : "항목이 없습니다.";
+        this.tab === "rules" ? "라우터 문서(CLAUDE.md · AGENTS.md)나 docs/rules 가 없습니다. setup 스킬로 만듭니다." : "항목이 없습니다.";
       out.push(div().p(14).text_size(12).text_color(t.dim).child(hint));
     }
     return v_flex().id("kd-list").size_full().px(6).pb(8).overflow_y_scrollbar().children(out);
@@ -466,26 +468,29 @@ export default class Kitdeck extends View {
         .child(h_flex().gap(6).child(this.chip(t, M.GROUP[d.group] || d.group, null, M.DOCCOLOR[d.group] || "dim"))
           .when(!back.length && d.group !== "router", (e) => e.child(this.chip(t, "연결하는 문서 없음", null, "ansi3"))))
         .child(loc(d.path));
-      [rel("여기를 연결한 문서", back), rel("@ 가져오기 (함께 읽힘)", byPath(d.imports || [])), rel("링크 (필요할 때 열림)", byPath(d.links))].forEach((x) => { if (x) box.child(x); });
+      [rel("여기를 연결한 문서", back), rel("@ 가져오기 (Claude Code가 함께 읽음)", byPath(d.imports || [])), rel("링크 (필요할 때 따라 읽음)", byPath(d.links))].forEach((x) => { if (x) box.child(x); });
       box.child(this.md(t, it.key, this.loadText(d.path, cx)));
     } else if (it.kind === "wt") {
       box.child(h_flex().gap(8).items_center().child(title(M.base(d.path))).when(!!d.current, (e) => e.child(this.chip(t, "현재 위치"))))
         .child(loc(d.path))
         .child(this.kv(t, [["branch", d.branch || "-"], ["HEAD", d.head], ["변경", d.changes == null ? "폴더 없음 (git worktree prune)" : d.changes]]))
-        .when(d.changes != null, (e) => e.child(h_flex().child(this.button(t, "kd-wt-claude", h_flex().gap(6).items_center().child(icon("sparkles", 13, t.accent_foreground)).child("이 worktree에서 Claude 시작"),
-          () => run("tab.new", { folder: d.path, argv: ["claude"] }), "primary"))));
+        .when(d.changes != null, (e) => e.child(h_flex().gap(6)
+          .child(this.button(t, "kd-wt-claude", h_flex().gap(6).items_center().child(icon("sparkles", 13, t.accent_foreground)).child("Claude Code 시작"),
+            () => run("tab.new", { folder: d.path, argv: ["claude"] }), "primary"))
+          .child(this.button(t, "kd-wt-codex", h_flex().gap(6).items_center().child(icon("sparkles", 13, t.foreground)).child("Codex 시작"),
+            () => run("tab.new", { folder: d.path, argv: ["codex", "--no-daemon"] })))));
     } else if (it.kind === "svc") {
       box.child(title(d.instance + "/" + d.name)).child(h_flex().child(this.chip(t, d.up ? "실행 중" : "멈춤", null, d.up ? "ansi2" : "dim")))
         .child(this.kv(t, [["mode", d.mode], ["port", d.port], ["pid", d.pid], ["open", d.open], ["commit", d.commit], ["시작", d.started_at]]));
       if (d.log) box.child(loc(d.log)).child(this.mono(t, this.loadText(d.log, cx, 300)));
     } else if (it.kind === "skill") {
-      box.child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).text_size(16).font_semibold().text_color(t.foreground).font_family(settings().font_family ?? "Menlo").child(it.cmd))
+      box.child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).text_size(16).font_semibold().text_color(t.foreground).font_family(settings().font_family ?? "Menlo").child(it.cmd + (it.codex ? " · " + it.codex : "")))
           .when(!!d.path, (e) => e.child(this.fullBtn(t, it.cmd, d.path))))
         .child(h_flex().gap(6).child(this.chip(t, it.proj ? "프로젝트 스킬" : "devkit " + (this.plugin ? this.plugin.version : "")))
           .when(!!d.user_only, (e) => e.child(this.chip(t, "직접 호출할 때만", null, "ansi3"))))
         .child(div().text_size(13).text_color(t.muted).child(d.description || ""))
         .child(h_flex().gap(10).items_center().p(10).rounded(8).bg(t.surface)
-          .child(this.button(t, "kd-type", h_flex().gap(6).items_center().child(icon("play", 13, t.accent_foreground)).child("Claude에 입력"), (_e, cx) => this.typeIntoClaude(it.cmd + " ", cx), "primary"))
+          .child(this.button(t, "kd-type", h_flex().gap(6).items_center().child(icon("play", 13, t.accent_foreground)).child("세션에 입력"), (_e, cx) => this.typeIntoAgent({ claude: it.cmd + " ", codex: it.codex ? it.codex + " " : null }, cx), "primary"))
           .child(v_flex().flex_1().min_w(0).gap(2)
             .when(!!d.hint, (e) => e.child(div().truncate().text_size(11).text_color(t.foreground).font_family(settings().font_family ?? "Menlo").child(it.cmd + " " + d.hint)))
             .child(div().text_size(11).text_color(t.dim).child("인자를 붙이고 Enter는 직접 누릅니다."))))

@@ -2,6 +2,8 @@ appId: dev.kitdeck.app
 productName: kitdeck
 directories:
   output: dist
+  # build/icon.png (1024, from build/icon.svg) is the app icon; electron-builder makes the .icns and .ico from it.
+  buildResources: build
 files:
   - out/**
   - package.json

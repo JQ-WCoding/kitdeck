@@ -173,12 +173,13 @@ export default function App() {
     window.kd.setBadge(waiting ? String(waiting) : "");
   }, [status]);
 
-  // Types a skill into this repo's Claude pane without Enter (bracketed paste), or opens one.
-  const typeIntoClaude = (root: string, text: string) => {
-    const inRepo = Object.values(panes).filter((p) => p.kind === "claude" && (p.cwd === root || p.cwd.startsWith(root + "/") || p.cwd.startsWith(root + "\\")));
+  // Types a skill command into this repo's agent pane without Enter (bracketed paste), in that agent's notation:
+  // the focused Claude Code or Codex pane, else the first one; Claude Code opens when there is none.
+  const typeIntoAgent = (root: string, cmd: { claude: string; codex?: string | null }) => {
+    const inRepo = Object.values(panes).filter((p) => (p.kind === "claude" || (p.kind === "codex" && cmd.codex)) && (p.cwd === root || p.cwd.startsWith(root + "/") || p.cwd.startsWith(root + "\\")));
     const p = inRepo.find((x) => x.id === focusedPane?.id) || inRepo[0];
-    if (!p) { openTab(root, "claude"); toast("Claude 세션을 열었습니다. Claude가 뜨면 버튼을 한 번 더 누르세요"); return; }
-    window.kd.pty.input(p.id, "\x1b[200~" + text + "\x1b[201~");
+    if (!p) { openTab(root, "claude"); toast("이 저장소에 열린 에이전트 세션이 없어 Claude Code를 열었습니다. 준비되면 버튼을 한 번 더 누르세요"); return; }
+    window.kd.pty.input(p.id, "\x1b[200~" + (p.kind === "codex" ? cmd.codex : cmd.claude) + "\x1b[201~");
     focus(p.id);
   };
   const dragSidebar = (e: React.MouseEvent) => {
@@ -280,7 +281,7 @@ export default function App() {
       </section>
       {panel ? <div className="panel-wrap" style={{ width: panelWidth }}>
         <div className="panel-drag" onMouseDown={dragPanel} onDoubleClick={() => setPanelWidth(440)} data-tip="드래그해서 패널 폭 조절 · 더블클릭하면 기본 폭" />
-        <Panel cwd={focusedPane?.cwd ?? null} platform={info.platform} onPopup={runPopup} onTypeClaude={typeIntoClaude}
+        <Panel cwd={focusedPane?.cwd ?? null} platform={info.platform} onPopup={runPopup} onTypeAgent={typeIntoAgent}
           onOpenAgent={openTab} onToast={toast} onClose={() => setPanel(false)} />
       </div> : null}
       {dbOpen ? <DbScreen onClose={() => setDbOpen(false)} onToast={toast}

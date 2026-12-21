@@ -13,22 +13,23 @@ export const DEVKIT_CMD = {
   update: ["claude plugin marketplace update devkit", "claude plugin update devkit@devkit"],
 };
 export const CHECK = {
-  devkit_install: ["devkit 플러그인", DEVKIT_CMD.install.join("; ")],
-  devkit_update: ["devkit 플러그인 " + MIN_DEVKIT + "+", DEVKIT_CMD.update.join("; ")],
-  router: ["라우터 문서", "/devkit:setup"],
-  rules: ["규칙 (docs/rules)", "/devkit:setup"],
-  checks: ["린트·테스트 명령", "/devkit:check 첫 실행 때 한 번 확인받아 .devkit/checks.md 에 적습니다. 규칙 문서에 명령이 있으면 필요 없습니다"],
-  runtime: ["앱 실행 설정", "/devkit:run-app 첫 실행 때 만듭니다. 앱을 띄우지 않는 저장소면 필요 없습니다"],
+  // The plugin check reads Claude Code's plugin list; Codex installs devkit separately (codex plugin add devkit@devkit).
+  devkit_install: ["devkit 플러그인 (Claude Code)", DEVKIT_CMD.install.join("; ")],
+  devkit_update: ["devkit 플러그인 (Claude Code) " + MIN_DEVKIT + "+", DEVKIT_CMD.update.join("; ")],
+  router: ["라우터 문서", "setup 스킬로 만듭니다"],
+  rules: ["규칙 (docs/rules)", "setup 스킬로 만듭니다"],
+  checks: ["린트·테스트 명령", "check 스킬 첫 실행 때 한 번 확인받아 .devkit/checks.md 에 적습니다. 규칙 문서에 명령이 있으면 필요 없습니다"],
+  runtime: ["앱 실행 설정", "run-app 스킬 첫 실행 때 만듭니다. 앱을 띄우지 않는 저장소면 필요 없습니다"],
   guard: ["가드 허용 목록", "기본 규칙으로 충분합니다. 예외가 필요할 때만 .devkit/guard.json 에 적습니다"],
-  peer_review: ["동료 리뷰 설정", "/devkit:peer-review 를 쓸 때 만듭니다"],
-  screen_profile: ["화면 개발 프로필", "/devkit:develop-screen 을 쓸 때 만듭니다"],
-  project_skills: ["프로젝트 스킬 / 에이전트", "선택입니다. 반복 작업이 보이면 /devkit:suggest-skills 로 추가합니다"],
+  peer_review: ["동료 리뷰 설정", "peer-review 스킬을 쓸 때 만듭니다"],
+  screen_profile: ["화면 개발 프로필", "develop-screen 스킬을 쓸 때 만듭니다"],
+  project_skills: ["프로젝트 스킬 / 에이전트", "선택입니다. 반복 작업이 보이면 suggest-skills 스킬로 추가합니다"],
   devkit_excluded: [".devkit Git 제외", "첫 기록을 남길 때 record_run.py 가 .git/info/exclude 에 .devkit/ 를 넣습니다"],
 };
 export const GROUP = {
   flow_start: "세팅", flow_build: "분석 · 개발", flow_check: "점검 · 실행", flow_ship: "커밋 · PR", flow_review: "리뷰",
   flow_tidy: "정리", flow_other: "그 밖의 devkit 스킬", proj_skill: "이 프로젝트 스킬",
-  tree: "라우터에서 시작 — Claude가 따라갈 수 있는 링크", orphan: "라우터에서 닿지 않는 문서",
+  tree: "라우터에서 연결된 문서", orphan: "라우터에서 연결되지 않은 문서",
   router: "라우터", rules: "docs/rules", guide: "docs/guide", agent: "에이전트", skill: "프로젝트 스킬",
   ov_now: "지금 상태", ov_work: "이번 주 작업", ov_look: "확인할 것", ov_runs: "최근 실행 기록",
   t_recent: "최근 7일", t_older: "8 – 14일", t_old: "14일 넘게 안 건드림 — 보관해도 되는 기록",
@@ -37,8 +38,8 @@ export const GROUP = {
 // [id, label, icon, tip]
 export const TABS = [
   ["overview", "개요", "activity", "이 저장소의 지금 상태와 확인할 것"],
-  ["rules", "규칙", "book-open", "CLAUDE.md 와 연결된 규칙 문서"],
-  ["skills", "스킬", "wand-sparkles", "devkit 스킬과 프로젝트 스킬 — Claude에서 실행"],
+  ["rules", "규칙", "book-open", "라우터(CLAUDE.md · AGENTS.md)와 연결된 규칙 문서"],
+  ["skills", "스킬", "wand-sparkles", "devkit 스킬과 프로젝트 스킬 — Claude Code는 /, Codex는 $ 로 호출"],
   ["tasks", "작업 기록", "list-checks", "devkit 작업별 기록 — 분석 문서와 점검·검증 결과"],
   ["run", "실행", "server", "Worktree 와 run-app 서비스"],
   ["setup", "세팅", "settings", "이 저장소의 devkit 세팅"],
@@ -96,7 +97,8 @@ export function taskLine(d) {
 export function daysAgo(d) { return (Date.now() / 1000 - d.updated) / DAY; }
 export function isOld(d) { return daysAgo(d) > OLD_DAYS; }
 
-// Claude reads rules from the router (CLAUDE.md) down its links: the reading order as a tree, then the rest.
+// An agent reads rules from the router (CLAUDE.md, or AGENTS.md that points to it) down its links: the tree, then the rest.
+// "always" follows Claude Code's @imports; Codex reads only the router at start and opens the rest by link.
 export function ruleTree(s, fold) {
   const by = {}, seen = {}, rows = [];
   s.rules.forEach((d) => { by[d.path] = d; });
@@ -145,10 +147,11 @@ export function items(s, plugin, tab, opts) {
   } else if (tab === "skills") {
     const list = plugin ? plugin.skills.filter((k) => HIDDEN_SKILLS.indexOf(k.name) < 0) : [];
     const placed = {};
-    const row = (k, group, cmd, proj) => { if (keep(k.name + " " + (k.description || ""))) out.push({ key: "k:" + cmd, kind: "skill", d: k, cmd, proj, group }); };
-    SKILL_FLOW.forEach(([g, names]) => names.forEach((n) => { const k = list.find((x) => x.name === n); if (k) { placed[n] = 1; row(k, g, "/devkit:" + n); } }));
-    list.forEach((k) => { if (!placed[k.name]) row(k, "flow_other", "/devkit:" + k.name); });
-    s.rules.filter((d) => d.group === "skill").forEach((d) => row({ name: d.name, description: d.summary, hint: "", path: d.path }, "proj_skill", "/" + d.name, true));
+    // cmd is Claude Code's form, codex Codex's ($devkit:<name>); project skills come from .claude/skills, which Codex does not read.
+    const row = (k, group, cmd, proj, codex) => { if (keep(k.name + " " + (k.description || ""))) out.push({ key: "k:" + cmd, kind: "skill", d: k, cmd, codex, proj, group }); };
+    SKILL_FLOW.forEach(([g, names]) => names.forEach((n) => { const k = list.find((x) => x.name === n); if (k) { placed[n] = 1; row(k, g, "/devkit:" + n, false, "$devkit:" + n); } }));
+    list.forEach((k) => { if (!placed[k.name]) row(k, "flow_other", "/devkit:" + k.name, false, "$devkit:" + k.name); });
+    s.rules.filter((d) => d.group === "skill").forEach((d) => row({ name: d.name, description: d.summary, hint: "", path: d.path }, "proj_skill", "/" + d.name, true, null));
   } else if (tab === "run") {
     // run-app runs one instance per checkout: "main" for the main checkout (git lists it first),
     // the folder name for a worktree. Each checkout is listed with its own servers under it.
