@@ -33,7 +33,7 @@ Install: download `kitdeck-app-macos-arm64.dmg` (Apple silicon), `kitdeck-app-ma
 | Delete to line start / start / end of line | ⌘⌫ / ⌘← / ⌘→ | |
 | Word left / right | ⌥← / ⌥→ | |
 
-On Windows plain Ctrl+C, D and W stay with the shell. Codex starts as `codex --no-daemon`: with Codex's shared background server its hooks run outside the pane, and the sidebar could not tell which session is which. Terminals are not restored after the app restarts, so closing the window, or a pane, tab or popup with a running Claude or Codex session, asks first, and there is no reload shortcut. If the terminal process crashes, each terminal says so and Enter opens a new shell in it. Links open in the browser on ⌘+click (Ctrl+click on Windows), as do file paths that exist (with their default app); a file dropped on a terminal is typed in as its path. Tabs, the sidebar and the panel follow the shell's folder after a `cd` (macOS and Linux). The app notifies you when a session starts waiting or finishes while you are not looking at it.
+On Windows plain Ctrl+C, D and W stay with the shell. Codex starts as `codex --no-daemon`: with Codex's shared background server its hooks run outside the pane, and the sidebar could not tell which session is which. Terminals are not restored after the app restarts, so closing the window, or a pane, tab or popup with a running Claude or Codex session, asks first, and there is no reload shortcut. If the terminal process crashes, each terminal says so and Enter opens a new shell in it. Links open in the browser on ⌘+click (Ctrl+click on Windows), as do file paths that exist (with their default app); a file dropped on a terminal is typed in as its path. Tabs, the sidebar and the panel follow the shell's folder after a `cd` (macOS and Linux). The app notifies you when a session starts waiting or finishes while you are not looking at it; on macOS the dock badge counts the waiting sessions you have not opened yet.
 
 ## What it adds
 
@@ -100,7 +100,7 @@ cargo test
 cd db-mcp && npm ci --ignore-scripts && node --test server_test.js   # the DB MCP server
 ```
 
-Pushing a `v*` tag (matching `Cargo.toml`) builds the CLI for macOS, Linux and Windows and attaches it to the release.
+Releases are built on request: push a `v*` tag (matching `Cargo.toml`), then run `gh workflow run release.yml -f tag=<tag>`. It builds the CLI for macOS, Linux and Windows and the desktop app, and attaches them to the release.
 
 Desktop app (Node 18.12+; macOS or Windows):
 

@@ -186,8 +186,7 @@ export default function App() {
     else if (c.startsWith("tab")) { const t = tabs[Number(c.slice(3))]; if (t) setActive(t.id); }
   }), [tabs, active, tab, focusedPane, info, openTab, splitFocused, closePane, addProject, popup, dbOpen, panes, running, status, focus]);
 
-  // OS notifications when a session starts waiting for you or finishes, unless you are already looking at it;
-  // the dock badge counts the sessions waiting.
+  // OS notifications when a session starts waiting for you or finishes, unless you are already looking at it.
   const prevStatus = useRef<Record<string, AgentStatus>>({});
   const focusRef = useRef(focus);
   focusRef.current = focus;
@@ -204,9 +203,22 @@ export default function App() {
       const n = new Notification(KIND_LABEL[p.kind] + " · " + base(p.cwd), { body: what + (s.skill ? " · " + s.skill : "") });
       n.onclick = () => { window.kd.focusWindow(); focusRef.current(id); };
     }
-    const waiting = Object.values(status).filter((s) => s.state === "waiting").length;
-    window.kd.setBadge(waiting ? String(waiting) : "");
   }, [status]);
+
+  // The dock badge counts the waiting sessions you have not looked at since they last asked (`updated` moves with each
+  // request), so opening one takes it off the count and a new request puts it back.
+  const seen = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const count = () => {
+      const waiting = Object.entries(status).filter(([, s]) => s.state === "waiting");
+      if (document.hasFocus()) for (const [id, s] of waiting) if (id === tab?.focus || id === popup?.id) seen.current[id] = s.updated ?? 0;
+      const n = waiting.filter(([id, s]) => seen.current[id] !== (s.updated ?? 0)).length;
+      window.kd.setBadge(n ? String(n) : "");
+    };
+    count();
+    window.addEventListener("focus", count);
+    return () => window.removeEventListener("focus", count);
+  }, [status, tab?.focus, popup?.id]);
 
   // Types a skill command into this repo's agent pane without Enter (bracketed paste), in that agent's notation:
   // the focused Claude Code or Codex pane, else the first one; Claude Code opens when there is none.

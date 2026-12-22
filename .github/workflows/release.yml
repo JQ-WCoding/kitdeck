@@ -1,19 +1,18 @@
 name: release
 # Builds the kitdeck CLI for each platform and the desktop app (macOS dmg, Windows installer, unsigned, with the CLI
 # inside), and attaches them to the GitHub Release of the tag.
+# Runs only when started by hand (Actions tab or gh workflow run release.yml -f tag=v1.2.3); pushing a tag builds nothing.
 # The panel's "kitdeck CLI 받기" button downloads releases/latest/download/<name>, so the names carry no version.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: "An existing tag to build (again)"
+        description: "An existing tag to build and release"
         required: true
 permissions:
   contents: write
 env:
-  TAG: ${{ inputs.tag || github.ref_name }}
+  TAG: ${{ inputs.tag }}
 jobs:
   release:
     runs-on: ubuntu-latest

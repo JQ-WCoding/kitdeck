@@ -1,6 +1,6 @@
 {
   "name": "kitdeck-db",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "private": true,
   "description": "kitdeck's MCP server for one Oracle or PostgreSQL connection (started by kitdeck db run)",
   "license": "MIT",
