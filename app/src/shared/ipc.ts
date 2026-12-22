@@ -11,7 +11,10 @@ export type HostOut =
   | { type: "exit"; id: string; code: number; signal?: number }
   | { type: "spawned"; id: string; pid: number }
   | { type: "cwd"; id: string; cwd: string }
-  | { type: "error"; id: string; message: string };
+  | { type: "proc"; id: string; name: string }
+  | { type: "error"; id: string; message: string }
+  // The pty host itself ended, and every terminal with it.
+  | { type: "down" };
 
 // What devkit's kitdeck_status hook writes for a session (devkit hooks/kitdeck_status.py).
 export type AgentStatus = { state: "working" | "waiting" | "idle"; skill?: string | null; agent?: string | null; since?: number; updated?: number; cwd?: string };

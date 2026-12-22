@@ -61,7 +61,15 @@ export default function Terminal({ id, cwd, startup, theme = "navy", fontSize = 
     } catch { /* falls back to the DOM renderer */ }
     try { f.fit(); } catch { /* not laid out yet */ }
     term.current = t; fit.current = f; search.current = s;
+    // The pty host died and took this shell along: Enter opens a new one here.
+    let down = false;
     const off = window.kd.pty.on((m) => {
+      if (m.type === "down") {
+        down = true;
+        // On a new last line, not over what a full-screen program had drawn at the cursor.
+        t.write("\x1b[0m\x1b[999;1H\r\n\x1b[33m터미널 프로세스가 예기치 않게 종료되었습니다. Enter를 누르면 새 셸을 엽니다.\x1b[0m");
+        return;
+      }
       if (m.id !== id) return;
       if (m.type === "data") t.write(m.data);
       else if (m.type === "exit") exitRef.current();
@@ -72,6 +80,8 @@ export default function Terminal({ id, cwd, startup, theme = "navy", fontSize = 
     if (startup) window.kd.pty.input(id, startup + "\r");
     // Keys xterm.js leaves out, sent the way macOS terminals do: Shift+Enter is a newline for Claude and Codex
     // (ESC CR, as Orca sends it); ⌘⌫ / ⌘← / ⌘→ are Ctrl+U / Ctrl+A / Ctrl+E; ⌥← / ⌥→ move by word (ESC b / ESC f).
+    // Sent on the next tick: a key that ends a Korean composition fires compositionend first, and xterm.js sends the
+    // composed syllable from a setTimeout(0), so sending now would put the newline before that last syllable.
     t.attachCustomKeyEventHandler((e) => {
       if (e.type !== "keydown" || e.isComposing) return true;
       const keys = (e.metaKey ? "M" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + (e.shiftKey ? "S" : "") + "-" + e.key;
@@ -81,7 +91,7 @@ export default function Terminal({ id, cwd, startup, theme = "navy", fontSize = 
       } as Record<string, string>)[keys];
       if (!seq) return true;
       e.preventDefault();
-      window.kd.pty.input(id, seq);
+      setTimeout(() => window.kd.pty.input(id, seq), 0);
       return false;
     });
     // File paths that exist (relative to the shell's folder) open on ⌘/Ctrl+click with their default app.
@@ -124,7 +134,13 @@ export default function Terminal({ id, cwd, startup, theme = "navy", fontSize = 
       else if (d.action === "find") { setFind((q) => q ?? t.getSelection() ?? ""); setTimeout(() => findInput.current?.select(), 0); }
     };
     window.addEventListener("kd-term", onAction);
-    const d1 = t.onData((d) => window.kd.pty.input(id, d));
+    const d1 = t.onData((d) => {
+      if (!down) { window.kd.pty.input(id, d); return; }
+      if (d !== "\r") return;
+      down = false;
+      t.reset(); // the dead program may have left the alternate screen or mouse mode on
+      window.kd.pty.spawn({ id, cwd: cwdRef.current, cols: t.cols, rows: t.rows });
+    });
     const d2 = t.onResize(({ cols, rows }) => window.kd.pty.resize(id, cols, rows));
     const ro = new ResizeObserver(() => { if (box.current?.offsetWidth) { try { f.fit(); } catch { /* hidden */ } } });
     ro.observe(box.current!);

@@ -1,9 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, utilityProcess, type UtilityProcess, type MenuItemConstructorOptions } from "electron";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
+import { readText } from "./readText";
 import type { AgentStatus, Bounds, HostIn, HostOut, MenuCmd, Saved, SpawnOpts } from "../shared/ipc";
 
 let win: BrowserWindow | null = null;
@@ -22,7 +23,14 @@ const savedPath = () => join(app.getPath("userData"), "kitdeck-state.json");
 function startHost() {
   host = utilityProcess.fork(join(__dirname, "ptyHost.js"), [], { serviceName: "kitdeck-pty" });
   host.on("message", (m: HostOut) => win?.webContents.send("pty", m));
-  host.on("exit", () => { host = null; });
+  host.on("exit", (code) => {
+    host = null;
+    if (!win) return;
+    // Every terminal went with it; each one says so and opens a new shell on Enter.
+    logError("pty host gone (" + code + ")");
+    rmSync(statusDir(), { recursive: true, force: true });
+    win.webContents.send("pty", { type: "down" } satisfies HostOut);
+  });
 }
 const toHost = (m: HostIn) => { if (!host) startHost(); host!.postMessage(m); };
 
@@ -36,15 +44,27 @@ function save(s: Saved) {
   renameSync(tmp, p);
 }
 
+// Errors that blank a part of the window or all of it, kept in ~/Library/Logs/kitdeck (macOS) or <userData>/logs.
+function logError(text: string) {
+  try {
+    const dir = app.getPath("logs"), p = join(dir, "error.log");
+    mkdirSync(dir, { recursive: true });
+    if (existsSync(p) && statSync(p).size > 1 << 20) rmSync(p);
+    appendFileSync(p, new Date().toISOString() + " " + app.getVersion() + " " + text + "\n");
+  } catch { /* logging must not break the app */ }
+}
+
 // Session status: devkit's hook writes <statusDir>/<session>.json inside a kitdeck terminal
 // (KITDECK_SESSION and KITDECK_STATUS_DIR are set per pane below).
+// A file without a known state is skipped: the views pick an icon and label by it.
+const STATES: unknown[] = ["working", "waiting", "idle"];
 function readStatus(): Record<string, AgentStatus> {
   const out: Record<string, AgentStatus> = {};
   let names: string[] = [];
   try { names = readdirSync(statusDir()); } catch { return out; }
   for (const n of names) {
     if (!n.endsWith(".json")) continue;
-    try { out[n.slice(0, -5)] = JSON.parse(readFileSync(join(statusDir(), n), "utf8")); } catch { /* being written */ }
+    try { const s = JSON.parse(readFileSync(join(statusDir(), n), "utf8")); if (STATES.includes(s?.state)) out[n.slice(0, -5)] = s; } catch { /* being written */ }
   }
   return out;
 }
@@ -178,6 +198,18 @@ function createWindow() {
     });
     if (r === 0) e.preventDefault();
   });
+  win.webContents.on("render-process-gone", async (_e, d) => {
+    if (d.reason === "clean-exit") return;
+    logError("renderer gone: " + d.reason + " (" + d.exitCode + ")");
+    if (!win) return;
+    // Asked, not automatic, so a window that crashes on load does not reload forever.
+    const r = await dialog.showMessageBox(win, {
+      type: "error", buttons: ["다시 열기", "끝내기"], defaultId: 0, cancelId: 1,
+      message: "kitdeck 화면이 예기치 않게 종료되었습니다",
+      detail: "다시 열면 새 터미널로 시작합니다. 열려 있던 터미널과 세션은 종료됩니다.",
+    });
+    if (r.response === 0) win?.webContents.reload(); else win?.destroy();
+  });
   let t: ReturnType<typeof setTimeout> | undefined;
   const keep = () => {
     if (!win || win.isMinimized() || win.isFullScreen()) return;
@@ -229,15 +261,20 @@ ipcMain.handle("db:add", async (_e, c: DbAdd, password: string) => {
   return (await cliRun(args, { input: password + "\n", timeout: 90000 })) ?? none;
 });
 // Files the devkit panel previews (docs, run records, service logs): text only, capped, optionally the last lines.
-ipcMain.handle("fs:readText", (_e, path: string, tail?: number) => {
-  try {
-    if (statSync(path).size > 4 << 20) return "(4 MB 넘는 파일은 미리 보지 않습니다)";
-    const t = readFileSync(path, "utf8");
-    return tail ? t.split("\n").slice(-tail).join("\n") : t;
-  } catch { return null; }
-});
+ipcMain.handle("fs:readText", (_e, path: string, tail?: number) => readText(path, tail));
 ipcMain.on("guard:set", (_e, n: number) => { agentsOpen = n; });
+// Closing a pane, tab or popup with a live agent in it.
+ipcMain.handle("confirm:close", async (_e, n: number) => {
+  if (!win) return false;
+  const r = await dialog.showMessageBox(win, {
+    type: "warning", buttons: ["닫기", "취소"], defaultId: 1, cancelId: 1,
+    message: n > 1 ? "실행 중인 Claude · Codex 세션 " + n + "개를 닫을까요?" : "실행 중인 Claude · Codex 세션을 닫을까요?",
+    detail: "닫으면 세션이 종료됩니다.",
+  });
+  return r.response === 0;
+});
 ipcMain.on("win:focus", () => { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
+ipcMain.on("log:error", (_e, text: string) => logError(text));
 ipcMain.on("badge:set", (_e, text: string) => { if (mac) app.dock?.setBadge(text); });
 ipcMain.on("shell:openExternal", (_e, url: string) => openExternal(url));
 // File paths printed in a terminal: which of the candidates exist (relative to the pane's folder, ~ for home).

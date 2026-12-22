@@ -53,7 +53,17 @@ function pollCwd() {
     for (const [id, t] of list) { const c = byPid.get(t.pid); if (c) report(id, c); }
   });
 }
-setInterval(pollCwd, 1500);
+// The pty's foreground program (node-pty reads the foreground process group), so a terminal where
+// claude or codex was typed shows that agent's icon, and the terminal icon again once it quits.
+const procs = new Map<string, string>();
+function pollProc() {
+  for (const [id, t] of terms) {
+    let name = "";
+    try { name = t.process; } catch { /* gone */ }
+    if (procs.get(id) !== name) { procs.set(id, name); send({ type: "proc", id, name }); }
+  }
+}
+setInterval(() => { pollCwd(); pollProc(); }, 1500);
 
 function defaultShell(): { file: string; args: string[] } {
   if (process.platform === "win32") return { file: "powershell.exe", args: ["-NoLogo"] };
@@ -73,7 +83,7 @@ port.on("message", (e: { data: HostIn }) => {
       terms.set(m.id, t);
       cwds.set(m.id, m.cwd);
       t.onData((data) => send({ type: "data", id: m.id, data }));
-      t.onExit(({ exitCode, signal }) => { terms.delete(m.id); cwds.delete(m.id); queues.delete(m.id); send({ type: "exit", id: m.id, code: exitCode, signal }); });
+      t.onExit(({ exitCode, signal }) => { terms.delete(m.id); cwds.delete(m.id); procs.delete(m.id); queues.delete(m.id); send({ type: "exit", id: m.id, code: exitCode, signal }); });
       send({ type: "spawned", id: m.id, pid: t.pid });
     } else if (m.type === "input") write(m.id, m.data);
     else if (m.type === "resize") terms.get(m.id)?.resize(Math.max(2, m.cols), Math.max(1, m.rows));

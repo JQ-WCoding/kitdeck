@@ -25,7 +25,9 @@ const api = {
   readText: (path: string, tail?: number) => ipcRenderer.invoke("fs:readText", path, tail) as Promise<string | null>,
   // Window and OS: close guard, focus from a notification, dock badge, links and file paths from a terminal.
   setGuard: (agents: number) => ipcRenderer.send("guard:set", agents),
+  confirmClose: (agents: number) => ipcRenderer.invoke("confirm:close", agents) as Promise<boolean>,
   focusWindow: () => ipcRenderer.send("win:focus"),
+  logError: (text: string) => ipcRenderer.send("log:error", text),
   setBadge: (text: string) => ipcRenderer.send("badge:set", text),
   openExternal: (url: string) => ipcRenderer.send("shell:openExternal", url),
   openPath: (path: string) => ipcRenderer.invoke("shell:openPath", path) as Promise<string>,

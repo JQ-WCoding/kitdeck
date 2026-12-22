@@ -59,7 +59,6 @@ export default function Panel({ cwd, platform, onPopup, onTypeAgent, onOpenAgent
   const [sel, setSel] = useState<Record<string, string>>({});
   const [fold, setFold] = useState<Record<string, boolean>>({});
   const [arm, setArm] = useState<string | null>(null);
-  const [texts, setTexts] = useState<Record<string, string | null>>({});
   const tabFor = useRef<Record<string, string>>({});
   const loadedFor = useRef<string | null>(null);
 
@@ -92,21 +91,6 @@ export default function Panel({ cwd, platform, onPopup, onTypeAgent, onOpenAgent
   const selKey = sel[root + "|" + tab];
   const cur: Item | undefined = its.find((i) => i.key === selKey && !i.hidden) || its.find((i) => !i.hidden);
   const target: Item | undefined = cur && cur.kind === "ov" ? cur.target : cur;
-
-  const readText = useCallback((path: string, tail?: number) => {
-    const k = path + "|" + (tail || "");
-    if (!(k in texts)) {
-      setTexts((x) => ({ ...x, [k]: null }));
-      window.kd.readText(path, tail).then((t) => setTexts((x) => ({ ...x, [k]: t ?? "(읽을 수 없음)" })));
-    }
-    return texts[k];
-  }, [texts]);
-  // Service logs change: refresh the open one.
-  useEffect(() => {
-    if (target?.kind !== "svc" || !target.d.log) return;
-    const t = setInterval(() => window.kd.readText(target.d.log, 300).then((x) => setTexts((y) => ({ ...y, [target.d.log + "|300"]: x }))), 3000);
-    return () => clearInterval(t);
-  }, [target?.kind, target?.d?.log]);
 
   const pick = (t: string) => { setTab(t); tabFor.current[root] = t; };
   const armOr = (id: string, fn: () => void) => {
@@ -253,7 +237,7 @@ export default function Panel({ cwd, platform, onPopup, onTypeAgent, onOpenAgent
         {tab === "rules" ? <div className="dim small legend"><Pill label="항상" c="accent" /> 처음에 읽음 <Pill label="필요 시" c="ansi6" /> 링크를 따라 읽음 <Pill label="연결 없음" c="ansi3" /> 안 읽힐 수 있음</div> : null}
       </div>
       <div className="klist">{s ? (list.length ? list : <div className="empty"><Inbox aria-label={filter ? "검색 결과 없음" : "표시할 항목 없음"} />{filter ? "필터와 일치하는 항목이 없습니다" : "표시할 항목이 없습니다"}</div>) : <div className="empty"><LoaderCircle aria-label="목록을 불러오는 중" />불러오는 중…</div>}</div>
-      <div className="kprev">{target ? <Preview it={target} snap={s} root={root} plugin={plugin} readText={readText} arm={arm} armOr={armOr} archive={archive}
+      <div className="kprev">{target ? <Preview it={target} snap={s} root={root} plugin={plugin} arm={arm} armOr={armOr} archive={archive}
         onTypeAgent={onTypeAgent} onOpenAgent={onOpenAgent} jumpDoc={(p) => { setSel((x) => ({ ...x, [root + "|rules"]: "d:" + p })); pick("rules"); }} /> : null}</div>
     </aside>
   );
@@ -263,12 +247,30 @@ function Lines({ a, b, tip }: { a: string; b?: string; tip?: string }) {
   return <span className="lines" data-tip={tip}><span className="l1">{a}</span>{b ? <span className="l2">{b}</span> : null}</span>;
 }
 
+// The previewed file, read again every 3 s: agents edit these docs and servers append to these logs while they are open.
+function useText(path: string, tail?: number) {
+  const [cur, setCur] = useState<{ path: string; text: string } | null>(null);
+  useEffect(() => {
+    let on = true;
+    const read = () => window.kd.readText(path, tail).then((t) => {
+      const text = t ?? "(읽을 수 없음)";
+      if (on) setCur((c) => (c && c.path === path && c.text === text ? c : { path, text }));
+    });
+    read();
+    const i = setInterval(() => { if (!document.hidden) read(); }, 3000);
+    return () => { on = false; clearInterval(i); };
+  }, [path, tail]);
+  return cur?.path === path ? cur.text : null;
+}
+const Doc = ({ path }: { path: string }) => <Markdown text={useText(path)} />;
+const Raw = ({ path, tail }: { path: string; tail?: number }) => <pre className="mono box">{useText(path, tail) ?? "…"}</pre>;
+
 type PrevProps = {
-  it: Item; snap: Snap; root: string; plugin: Plugin | undefined; readText: (p: string, tail?: number) => string | null | undefined;
+  it: Item; snap: Snap; root: string; plugin: Plugin | undefined;
   arm: string | null; armOr: (id: string, fn: () => void) => void; archive: (ids: string[]) => void;
   onTypeAgent: Props["onTypeAgent"]; onOpenAgent: (cwd: string, kind: "claude" | "codex") => void; jumpDoc: (p: string) => void;
 };
-function Preview({ it, snap, root, plugin, readText, arm, armOr, archive, onTypeAgent, onOpenAgent, jumpDoc }: PrevProps) {
+function Preview({ it, snap, root, plugin, arm, armOr, archive, onTypeAgent, onOpenAgent, jumpDoc }: PrevProps) {
   const d = it.d;
   const Loc = ({ p }: { p: string }) => <div className="loc mono">{p}</div>;
   const fields: Record<string, string> = { branch: "브랜치", HEAD: "현재 커밋", mode: "실행 방식", port: "서버 포트", pid: "프로세스 ID", open: "접속 위치", commit: "실행한 커밋" };
@@ -286,7 +288,7 @@ function Preview({ it, snap, root, plugin, readText, arm, armOr, archive, onType
         <div key={i} className="runrow"><span className="rk" data-tip={"실행 종류 · " + runKind(r.kind)}>{M.KIND[r.kind] || r.kind}</span><span className="rv"><Verdict v={r.verdict} /></span>
           <span className="rc dim small" data-tip={["브랜치 " + (r.branch || "미상"), "커밋 " + (r.commit || "미상"), M.when(r.finished_at)].filter(Boolean).join(" · ")}>{(r.branch || "") + " " + (r.commit || "")}<br />{M.when(r.finished_at)}</span>
           <span className="rs small">{r.by === "user" && <User aria-label="사용자가 실행한 기록" />}{(r.summary || "") + (r.known ? "" : " (devkit 기록 아님)")}</span></div>))}</div> : null}
-      {d.doc ? <><div className="dim small">{M.base(d.doc)}</div><Markdown text={readText(d.doc)} /></> : null}
+      {d.doc ? <><div className="dim small">{M.base(d.doc)}</div><Doc path={d.doc} /></> : null}
     </div>;
   }
   if (it.kind === "doc") {
@@ -299,7 +301,7 @@ function Preview({ it, snap, root, plugin, readText, arm, armOr, archive, onType
       <div className="chips"><Chip tip={"문서 종류 · " + (M.GROUP[d.group] || d.group)} c={M.DOCCOLOR[d.group] || "dim"}>{M.GROUP[d.group] || d.group}</Chip>{!back.length && d.group !== "router" ? <Chip c="ansi3">연결하는 문서 없음</Chip> : null}</div>
       <Loc p={d.path} />
       {rel("여기를 연결한 문서", back)}{rel("@ 가져오기 (Claude Code가 함께 읽음)", byPath(d.imports || []))}{rel("링크 (필요할 때 따라 읽음)", byPath(d.links))}
-      <Markdown text={readText(d.path)} />
+      <Doc path={d.path} />
     </div>;
   }
   if (it.kind === "wt") return <div className="prev">
@@ -310,7 +312,7 @@ function Preview({ it, snap, root, plugin, readText, arm, armOr, archive, onType
   if (it.kind === "svc") return <div className="prev">
     <h3>{d.instance}/{d.name}</h3><div className="chips"><Chip tip={d.up ? "서버 실행 중" : "서버 멈춤"} c={d.up ? "ansi2" : "dim"}>{d.up ? "실행 중" : "멈춤"}</Chip></div>
     <Kv pairs={[["mode", d.mode], ["port", d.port], ["pid", d.pid], ["open", d.open], ["commit", d.commit], ["시작", d.started_at]]} />
-    {d.log ? <><Loc p={d.log} /><pre className="mono box">{readText(d.log, 300) ?? "…"}</pre></> : null}
+    {d.log ? <><Loc p={d.log} /><Raw path={d.log} tail={300} /></> : null}
   </div>;
   if (it.kind === "skill") return <div className="prev">
     <h3 className="mono">{it.cmd}{it.codex ? <span className="dim" data-tip="Codex에서 부르는 표기"> · {it.codex}</span> : null}</h3>
@@ -318,7 +320,7 @@ function Preview({ it, snap, root, plugin, readText, arm, armOr, archive, onType
     <div className="muted">{d.description || ""}</div>
     <div className="box row"><button className="btn primary" data-tip={it.codex ? "이 저장소의 Claude Code · Codex 세션에 스킬 명령 입력 (Enter 없이)" : "이 저장소의 Claude Code 세션에 스킬 명령 입력 (Enter 없이) — .claude/skills 스킬은 Codex가 읽지 않습니다"} onClick={() => onTypeAgent(root, { claude: it.cmd + " ", codex: it.codex ? it.codex + " " : null })}>세션에 입력</button>
       <div className="small">{d.hint ? <div className="mono">{it.cmd} {d.hint}</div> : null}<div className="dim">인자를 붙이고 Enter는 직접 누릅니다.</div></div></div>
-    {d.path ? <><Loc p={d.path} /><Markdown text={readText(d.path)} /></> : null}
+    {d.path ? <><Loc p={d.path} /><Doc path={d.path} /></> : null}
   </div>;
   if (it.kind === "chk") {
     const c = M.CHECK[d.id] || [d.id, ""];
@@ -329,6 +331,6 @@ function Preview({ it, snap, root, plugin, readText, arm, armOr, archive, onType
       <div className="box muted small">{(d.ok || !M.required(d) ? "" : "세팅하려면 → ") + c[1]}</div>
     </div>;
   }
-  if (it.kind === "run") return <div className="prev"><h3 data-tip={runKind(d.kind)}>{d.kind} <Verdict v={d.verdict} /></h3><Loc p={d.path} /><pre className="mono box">{readText(d.path) ?? "…"}</pre></div>;
+  if (it.kind === "run") return <div className="prev"><h3 data-tip={runKind(d.kind)}>{d.kind} <Verdict v={d.verdict} /></h3><Loc p={d.path} /><Raw path={d.path} /></div>;
   return null;
 }

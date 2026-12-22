@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, CircleCheck, Info, PanelLeftClose, PanelLeftOpen, PanelRight, Plus, SplitSquareHorizontal, SplitSquareVertical, SquareTerminal, X } from "lucide-react";
 import { AgentIcon, IconButton, StateIcon } from "./icons";
 import type { AgentStatus, Limits, MenuCmd, Project } from "../../shared/ipc";
@@ -9,6 +9,7 @@ import StatusBar from "./StatusBar";
 import Panel from "./Panel";
 import Popup, { type PopupSpec } from "./Popup";
 import DbScreen from "./DbScreen";
+import Boundary from "./Boundary";
 import { leaf, leaves, rects, remove, setRatio, split, type Node } from "./layout";
 import { KIND_LABEL, STARTUP, base, newId, type Kind, type Pane, type Tab } from "./model";
 import { cssVars, type ThemeName } from "./theme";
@@ -28,6 +29,11 @@ export default function App() {
   const [panes, setPanes] = useState<Record<string, Pane>>({});
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, setActive] = useState<string | null>(null);
+  // What each terminal turned out to run: the agent in its foreground, or "shell" once an agent seen there has quit.
+  // Without an entry nothing was seen yet (an agent still starting, or Windows, where the program cannot be read).
+  const [running, setRunning] = useState<Record<string, Kind>>({});
+  // Panes by what runs in them now; every view and guard uses these.
+  const shown = useMemo(() => Object.fromEntries(Object.entries(panes).map(([id, p]) => [id, running[id] ? { ...p, kind: running[id] } : p])), [panes, running]);
   const [status, setStatus] = useState<Record<string, AgentStatus>>({});
   const [limits, setLimits] = useState<Limits | null | undefined>(undefined);
   const loaded = useRef(false);
@@ -35,7 +41,7 @@ export default function App() {
   const activeTab = useRef<HTMLDivElement>(null);
 
   const tab = tabs.find((t) => t.id === active) || null;
-  const focusedPane = tab ? panes[tab.focus] || null : null;
+  const focusedPane = tab ? shown[tab.focus] || null : null;
   useEffect(() => {
     activeTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active, panel, sidebar, panelWidth, sidebarWidth]);
@@ -81,10 +87,22 @@ export default function App() {
   // The shell's folder as the pty host sees it (after a cd), so tabs, the sidebar and the panel follow it.
   useEffect(() => window.kd.pty.on((m) => {
     if (m.type === "cwd") setPanes((x) => (x[m.id] && x[m.id].cwd !== m.cwd ? { ...x, [m.id]: { ...x[m.id], cwd: m.cwd } } : x));
+    else if (m.type === "proc") {
+      const prog = base(m.name).toLowerCase().replace(/\.exe$/, "");
+      const k: Kind | undefined = prog === "claude" || prog === "codex" ? prog : undefined;
+      setRunning((x) => { const v = k ?? (x[m.id] && "shell"); return !v || x[m.id] === v ? x : { ...x, [m.id]: v }; });
+    } else if (m.type === "down") {
+      // The agents ended with the pty host; a terminal reopened after it is a plain shell.
+      setRunning({});
+      setPanes((x) => Object.fromEntries(Object.entries(x).map(([id, p]) => [id, { ...p, kind: "shell" as const }])));
+    }
   }), []);
 
-  // Closing or reloading the window asks first while Claude/Codex panes are open (main shows the dialog).
-  const agents = Object.values(panes).filter((p) => p.kind !== "shell").length;
+  // Whether closing this terminal would end an agent. A session's status file (devkit's hook) stands in where
+  // the program was not seen.
+  const live = (id: string) => (running[id] ?? panes[id]?.kind ?? "shell") !== "shell" || (!running[id] && !!status[id]);
+  // Closing or reloading the window asks first while Claude/Codex sessions are open (main shows the dialog).
+  const agents = [...Object.keys(panes), ...(popup ? [popup.id] : [])].filter(live).length;
   useEffect(() => {
     window.kd.setGuard(agents);
     window.onbeforeunload = agents ? () => false : null;
@@ -117,6 +135,18 @@ export default function App() {
     });
   }, []);
 
+  // Runs fn at once, or after asking when one of these terminals has a live agent. One question at a time.
+  const asking = useRef(false);
+  const closing = async (ids: string[], fn: () => void) => {
+    const n = ids.filter(live).length;
+    if (!n) { fn(); return; }
+    if (asking.current) return;
+    asking.current = true;
+    try { if (await window.kd.confirmClose(n)) fn(); } finally { asking.current = false; }
+  };
+  const askClose = (ids: string[]) => closing(ids, () => ids.forEach(closePane));
+  const askClosePopup = () => { if (popup) closing([popup.id], closePopup); };
+
   const splitFocused = useCallback((dir: "row" | "col") => {
     if (!tab || !focusedPane) return;
     const p: Pane = { id: newId("p"), kind: "shell", cwd: focusedPane.cwd };
@@ -136,7 +166,7 @@ export default function App() {
     if (c === "newTab") openTab(focusedPane?.cwd || info?.home || "", "shell");
     else if (c === "splitRight") splitFocused("row");
     else if (c === "splitDown") splitFocused("col");
-    else if (c === "closePane") { if (tab) closePane(tab.focus); }
+    else if (c === "closePane") { if (popup) askClosePopup(); else if (dbOpen) setDbOpen(false); else if (tab) askClose([tab.focus]); }
     else if (c === "toggleSidebar") setSidebar((s) => !s);
     else if (c === "togglePanel") setPanel((s) => !s);
     else if (c === "db") setDbOpen(true);
@@ -149,7 +179,7 @@ export default function App() {
     else if (c === "nextTab" && tabs.length) setActive(tabs[(i + 1) % tabs.length].id);
     else if (c === "prevTab" && tabs.length) setActive(tabs[(i - 1 + tabs.length) % tabs.length].id);
     else if (c.startsWith("tab")) { const t = tabs[Number(c.slice(3))]; if (t) setActive(t.id); }
-  }), [tabs, active, tab, focusedPane, info, openTab, splitFocused, closePane, addProject, popup, dbOpen]);
+  }), [tabs, active, tab, focusedPane, info, openTab, splitFocused, closePane, addProject, popup, dbOpen, panes, running, status]);
 
   // OS notifications when a session starts waiting for you or finishes, unless you are already looking at it;
   // the dock badge counts the sessions waiting.
@@ -162,7 +192,7 @@ export default function App() {
     const watching = document.hasFocus() ? tab?.focus : undefined;
     for (const [id, s] of Object.entries(status)) {
       const was = prev[id]?.state;
-      const p = panes[id];
+      const p = shown[id];
       if (!p || !was || id === watching) continue;
       const what = was !== "waiting" && s.state === "waiting" ? "입력을 기다립니다" : was === "working" && s.state === "idle" ? "작업을 마쳤습니다" : null;
       if (!what) continue;
@@ -176,7 +206,7 @@ export default function App() {
   // Types a skill command into this repo's agent pane without Enter (bracketed paste), in that agent's notation:
   // the focused Claude Code or Codex pane, else the first one; Claude Code opens when there is none.
   const typeIntoAgent = (root: string, cmd: { claude: string; codex?: string | null }) => {
-    const inRepo = Object.values(panes).filter((p) => (p.kind === "claude" || (p.kind === "codex" && cmd.codex)) && (p.cwd === root || p.cwd.startsWith(root + "/") || p.cwd.startsWith(root + "\\")));
+    const inRepo = Object.values(shown).filter((p) => (p.kind === "claude" || (p.kind === "codex" && cmd.codex)) && (p.cwd === root || p.cwd.startsWith(root + "/") || p.cwd.startsWith(root + "\\")));
     const p = inRepo.find((x) => x.id === focusedPane?.id) || inRepo[0];
     if (!p) { openTab(root, "claude"); toast("이 저장소에 열린 에이전트 세션이 없어 Claude Code를 열었습니다. 준비되면 버튼을 한 번 더 누르세요"); return; }
     window.kd.pty.input(p.id, "\x1b[200~" + (p.kind === "codex" ? cmd.codex : cmd.claude) + "\x1b[201~");
@@ -225,15 +255,15 @@ export default function App() {
 
   return (
     <div className={"app " + info.platform + (sidebar ? "" : " no-sidebar") + (panel ? "" : " no-panel")}>
-      {sidebar ? <div className="side-wrap" style={{ width: sidebarWidth }}><Sidebar mac={mac} projects={projects} panes={panes} status={status} focused={focusedPane?.id ?? null} onOpen={openTab} onSelect={focus} onAdd={addProject}
-        onRemove={(p) => setProjects((x) => x.filter((y) => y.path !== p.path))} onDb={() => setDbOpen(true)} />
+      {sidebar ? <div className="side-wrap" style={{ width: sidebarWidth }}><Boundary name="사이드바"><Sidebar mac={mac} projects={projects} panes={shown} status={status} focused={focusedPane?.id ?? null} onOpen={openTab} onSelect={focus} onAdd={addProject}
+        onRemove={(p) => setProjects((x) => x.filter((y) => y.path !== p.path))} onDb={() => setDbOpen(true)} /></Boundary>
         <div className="side-drag" onMouseDown={dragSidebar} onDoubleClick={() => setSidebarWidth(248)} data-tip="드래그해서 사이드바 폭 조절 · 더블클릭하면 기본 폭" /></div> : null}
       <section className="main">
         <header className="tabbar">
           <IconButton icon={sidebar ? PanelLeftClose : PanelLeftOpen} className="icon side-toggle" tip={"사이드바 " + (sidebar ? "접기" : "펼치기") + " (" + (mac ? "⌘B" : "Ctrl+Shift+B") + ")"} onClick={() => setSidebar((s) => !s)} />
           <div className="tabs">
             {tabs.map((t) => {
-              const p = panes[t.focus];
+              const p = shown[t.focus];
               const name = p ? base(p.cwd) : "탭";
               const ids = leaves(t.root);
               const st = ids.map((id) => status[id]).find((s) => s?.state === "waiting" || s?.state === "working");
@@ -245,8 +275,8 @@ export default function App() {
                   <span className="tab-title">{name}</span>
                   {st && <StateIcon state={st.state} since={st.since} />}
                   <IconButton icon={X} className="x" tip={closeTip}
-                    onMouseDown={(e) => { e.stopPropagation(); leaves(t.root).forEach(closePane); }}
-                    onClick={(e) => { if (e.detail === 0) leaves(t.root).forEach(closePane); }} />
+                    onMouseDown={(e) => { e.stopPropagation(); askClose(leaves(t.root)); }}
+                    onClick={(e) => { if (e.detail === 0) askClose(leaves(t.root)); }} />
                 </div>
               );
             })}
@@ -277,16 +307,16 @@ export default function App() {
               style={d.dir === "row" ? { left: pct(d.at), top: pct(d.parent.y), height: pct(d.parent.h) } : { top: pct(d.at), left: pct(d.parent.x), width: pct(d.parent.w) }} />
           ))}
         </div>
-        <StatusBar pane={focusedPane} status={status} limits={limits} />
+        <Boundary name="상태 표시줄" variant="bar"><StatusBar pane={focusedPane} status={status} limits={limits} /></Boundary>
       </section>
       {panel ? <div className="panel-wrap" style={{ width: panelWidth }}>
         <div className="panel-drag" onMouseDown={dragPanel} onDoubleClick={() => setPanelWidth(440)} data-tip="드래그해서 패널 폭 조절 · 더블클릭하면 기본 폭" />
-        <Panel cwd={focusedPane?.cwd ?? null} platform={info.platform} onPopup={runPopup} onTypeAgent={typeIntoAgent}
-          onOpenAgent={openTab} onToast={toast} onClose={() => setPanel(false)} />
+        <Boundary name="devkit 패널"><Panel cwd={focusedPane?.cwd ?? null} platform={info.platform} onPopup={runPopup} onTypeAgent={typeIntoAgent}
+          onOpenAgent={openTab} onToast={toast} onClose={() => setPanel(false)} /></Boundary>
       </div> : null}
       {dbOpen ? <DbScreen onClose={() => setDbOpen(false)} onToast={toast}
         onSetup={() => { setDbOpen(false); if (info.cli) runPopup("DB MCP 서버 설치", (info.platform === "win32" ? "& " : "") + JSON.stringify(info.cli) + " db setup", info.home); }} /> : null}
-      {popup ? <Popup spec={popup} theme={theme} onClose={closePopup} /> : null}
+      {popup ? <Popup spec={popup} theme={theme} onClose={askClosePopup} onExit={closePopup} /> : null}
       <div className="toasts" role="status">{toasts.map((t) => <div key={t.id} className={"toast " + (t.level || "")}>
         {t.level === "err" ? <CircleAlert aria-label="오류" /> : t.level === "ok" ? <CircleCheck aria-label="성공" /> : <Info aria-label="안내" />}{t.text}
       </div>)}</div>
