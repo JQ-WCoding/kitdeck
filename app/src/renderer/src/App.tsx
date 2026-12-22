@@ -10,7 +10,7 @@ import Panel from "./Panel";
 import Popup, { type PopupSpec } from "./Popup";
 import DbScreen from "./DbScreen";
 import Boundary from "./Boundary";
-import { leaf, leaves, rects, remove, setRatio, split, type Node } from "./layout";
+import { dropAt, graft, leaf, leaves, rects, remove, setRatio, split, type Node } from "./layout";
 import { KIND_LABEL, STARTUP, base, newId, type Kind, type Pane, type Tab } from "./model";
 import { cssVars, type ThemeName } from "./theme";
 
@@ -178,8 +178,13 @@ export default function App() {
     else if (c === "fontReset") setFontSize(13);
     else if (c === "nextTab" && tabs.length) setActive(tabs[(i + 1) % tabs.length].id);
     else if (c === "prevTab" && tabs.length) setActive(tabs[(i - 1 + tabs.length) % tabs.length].id);
+    else if ((c === "nextPane" || c === "prevPane") && tab) {
+      // Every session in tab order, going through a split tab's panes one by one.
+      const ids = tabs.flatMap((t) => leaves(t.root));
+      focus(ids[(ids.indexOf(tab.focus) + (c === "nextPane" ? 1 : -1) + ids.length) % ids.length]);
+    }
     else if (c.startsWith("tab")) { const t = tabs[Number(c.slice(3))]; if (t) setActive(t.id); }
-  }), [tabs, active, tab, focusedPane, info, openTab, splitFocused, closePane, addProject, popup, dbOpen, panes, running, status]);
+  }), [tabs, active, tab, focusedPane, info, openTab, splitFocused, closePane, addProject, popup, dbOpen, panes, running, status, focus]);
 
   // OS notifications when a session starts waiting for you or finishes, unless you are already looking at it;
   // the dock badge counts the sessions waiting.
@@ -232,6 +237,57 @@ export default function App() {
     window.addEventListener("mouseup", up);
   };
 
+  // Dragging a tab onto the terminals puts its panes beside the pane under the pointer. The dragged tab is the active
+  // one (pressing it selected it), so over the terminals the tab used before it is shown to drop on.
+  const [tabDrag, setTabDrag] = useState<{ id: string; x: number; y: number; drop: ReturnType<typeof dropAt> } | null>(null);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const recent = useRef<string[]>([]);
+  useEffect(() => { if (active) recent.current = [active, ...recent.current.filter((id) => id !== active)]; }, [active]);
+  const dragTab = (id: string) => (e: React.MouseEvent) => {
+    setActive(id);
+    if (e.button !== 0) return;
+    const x0 = e.clientX, y0 = e.clientY;
+    let onto: string | undefined, drop: ReturnType<typeof dropAt> = null, moving = false;
+    // The dragged tab can close on the way (its shell exits); then there is nothing to go back to.
+    const back = () => { if (tabsRef.current.some((t) => t.id === id)) setActive(id); };
+    const move = (ev: MouseEvent) => {
+      const ts = tabsRef.current;
+      if (!ts.some((t) => t.id === id)) { end(); return; }
+      if (!moving) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+        onto = recent.current.find((r) => r !== id && ts.some((t) => t.id === r)) ?? ts.find((t) => t.id !== id)?.id;
+        if (!onto) return;
+        moving = true;
+        document.body.classList.add("tab-dragging");
+      }
+      const box = work.current!.getBoundingClientRect(), target = ts.find((t) => t.id === onto);
+      drop = target ? dropAt(target.root, (ev.clientX - box.left) / box.width, (ev.clientY - box.top) / box.height) : null;
+      setActive(drop ? onto! : id);
+      setTabDrag({ id, x: ev.clientX, y: ev.clientY, drop });
+    };
+    const end = () => {
+      window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); window.removeEventListener("keydown", key, true); window.removeEventListener("blur", cancel);
+      document.body.classList.remove("tab-dragging");
+      setTabDrag(null);
+    };
+    const cancel = () => { end(); if (moving) back(); };
+    const up = () => {
+      end();
+      if (!moving) return;
+      const ts = tabsRef.current, src = ts.find((t) => t.id === id), to = ts.find((t) => t.id === onto);
+      if (!drop || !src || !to || !leaves(to.root).includes(drop.pane)) { back(); return; }
+      const { pane, side } = drop;
+      setTabs(ts.filter((t) => t.id !== id).map((t) => t.id === to.id ? { ...t, root: graft(t.root, pane, side, src.root), focus: src.focus } : t));
+      setActive(to.id);
+    };
+    const key = (ev: KeyboardEvent) => { if (moving && ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); cancel(); } };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("blur", cancel);
+  };
+
   const drag = (path: string, dir: "row" | "col", parent: { x: number; y: number; w: number; h: number }) => (e: React.MouseEvent) => {
     e.preventDefault();
     const box = work.current!.getBoundingClientRect();
@@ -252,6 +308,8 @@ export default function App() {
   const closeShortcut = mac ? "⌘W" : "Ctrl+Shift+W";
   const layout = tab ? rects(tab.root as Node) : { out: {}, divs: [] };
   const pct = (v: number) => v * 100 + "%";
+  const dragged = tabDrag && tabs.find((t) => t.id === tabDrag.id);
+  const ghost = dragged ? shown[dragged.focus] : null;
 
   return (
     <div className={"app " + info.platform + (sidebar ? "" : " no-sidebar") + (panel ? "" : " no-panel")}>
@@ -269,7 +327,7 @@ export default function App() {
               const st = ids.map((id) => status[id]).find((s) => s?.state === "waiting" || s?.state === "working");
               const closeTip = name + " 탭 닫기" + (ids.length > 1 ? " · 현재 분할 창만 닫기 (" + closeShortcut + ")" : " (" + closeShortcut + ")");
               return (
-                <div key={t.id} ref={t.id === active ? activeTab : null} className={"tab" + (t.id === active ? " on" : "")} onMouseDown={() => setActive(t.id)}
+                <div key={t.id} ref={t.id === active ? activeTab : null} className={"tab" + (t.id === active ? " on" : "")} onMouseDown={dragTab(t.id)}
                   data-tip={p ? KIND_LABEL[p.kind] + " · " + p.cwd : name}>
                   {p && <AgentIcon kind={p.kind} />}
                   <span className="tab-title">{name}</span>
@@ -306,6 +364,7 @@ export default function App() {
             <div key={d.path} className={"divider " + d.dir} onMouseDown={drag(d.path, d.dir, d.parent)}
               style={d.dir === "row" ? { left: pct(d.at), top: pct(d.parent.y), height: pct(d.parent.h) } : { top: pct(d.at), left: pct(d.parent.x), width: pct(d.parent.w) }} />
           ))}
+          {tabDrag?.drop ? <div className="drop-zone" style={{ left: pct(tabDrag.drop.half.x), top: pct(tabDrag.drop.half.y), width: pct(tabDrag.drop.half.w), height: pct(tabDrag.drop.half.h) }} /> : null}
         </div>
         <Boundary name="상태 표시줄" variant="bar"><StatusBar pane={focusedPane} status={status} limits={limits} /></Boundary>
       </section>
@@ -320,6 +379,7 @@ export default function App() {
       <div className="toasts" role="status">{toasts.map((t) => <div key={t.id} className={"toast " + (t.level || "")}>
         {t.level === "err" ? <CircleAlert aria-label="오류" /> : t.level === "ok" ? <CircleCheck aria-label="성공" /> : <Info aria-label="안내" />}{t.text}
       </div>)}</div>
+      {ghost ? <div className="tab-ghost" style={{ left: tabDrag!.x + 12, top: tabDrag!.y + 10 }}><AgentIcon kind={ghost.kind} /><span className="tab-title">{base(ghost.cwd)}</span></div> : null}
       <Tooltip />
     </div>
   );

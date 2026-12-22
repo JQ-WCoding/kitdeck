@@ -10,9 +10,27 @@ export function leaves(n: Node): string[] {
   return n.t === "leaf" ? [n.id] : [...leaves(n.a), ...leaves(n.b)];
 }
 
-export function split(n: Node, id: string, dir: "row" | "col", newId: string): Node {
-  if (n.t === "leaf") return n.id === id ? { t: "split", dir, ratio: 0.5, a: n, b: leaf(newId) } : n;
-  return { ...n, a: split(n.a, id, dir, newId), b: split(n.b, id, dir, newId) };
+export const split = (n: Node, id: string, dir: "row" | "col", newId: string): Node => graft(n, id, dir === "row" ? "right" : "down", leaf(newId));
+
+// Puts a whole tree (another tab's panes) on one side of a pane.
+export type Side = "left" | "right" | "up" | "down";
+export function graft(n: Node, id: string, side: Side, add: Node): Node {
+  if (n.t === "split") return { ...n, a: graft(n.a, id, side, add), b: graft(n.b, id, side, add) };
+  if (n.id !== id) return n;
+  const first = side === "left" || side === "up";
+  return { t: "split", dir: side === "left" || side === "right" ? "row" : "col", ratio: 0.5, a: first ? add : n, b: first ? n : add };
+}
+
+// The pane under a point (0..1 in both directions) and its nearest edge, with the half a dropped tab would take.
+export function dropAt(n: Node, x: number, y: number): { pane: string; side: Side; half: Rect } | null {
+  for (const [pane, r] of Object.entries(rects(n).out)) {
+    const dx = (x - r.x) / r.w, dy = (y - r.y) / r.h;
+    if (dx < 0 || dx > 1 || dy < 0 || dy > 1) continue;
+    const w = r.w / 2, h = r.h / 2;
+    if (Math.min(dx, 1 - dx) <= Math.min(dy, 1 - dy)) return dx < 0.5 ? { pane, side: "left", half: { ...r, w } } : { pane, side: "right", half: { ...r, x: r.x + w, w } };
+    return dy < 0.5 ? { pane, side: "up", half: { ...r, h } } : { pane, side: "down", half: { ...r, y: r.y + h, h } };
+  }
+  return null;
 }
 
 export function remove(n: Node, id: string): Node | null {

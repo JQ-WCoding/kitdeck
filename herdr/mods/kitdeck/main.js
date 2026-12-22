@@ -310,7 +310,7 @@ export default class Kitdeck extends View {
       if (need && this.plugin !== undefined) box.child(h_flex().child(this.button(t, "kd-devkit", h_flex().gap(6).items_center().child(icon("download", 13, t.accent_foreground)).child(need === "install" ? "devkit 설치" : "devkit 업데이트"), (_e, cx) => this.devkit(need, cx), "primary")));
       else box.child(h_flex().child(this.button(t, "kd-setup", h_flex().gap(6).items_center().child(icon("settings", 13, t.foreground)).child(M.setupGaps(s, this.plugin) ? "빠진 세팅 채우기" : "세팅 다시 보기"), (_e, cx) => this.act("/devkit:setup", cx))));
     } else if (this.tab === "run") {
-      const up = s.services.some((v) => v.up);
+      const up = M.canStop(s);
       box.child(h_flex().child(this.button(t, "kd-run", h_flex().gap(6).items_center().child(icon(up ? "x" : "play", 13, t.foreground)).child(up ? "앱 멈추기" : "앱 띄우기"), (_e, cx) => this.act(up ? "/devkit:run-app down" : "/devkit:run-app up", cx))));
     } else if (this.tab === "rules") {
       box.child(h_flex().gap(8).items_center().text_size(11).text_color(t.dim)
@@ -365,12 +365,12 @@ export default class Kitdeck extends View {
     }
     if (it.kind === "wt") {
       const ch = d.changes == null ? ["폴더 없음", "ansi1"] : d.changes ? ["±" + d.changes, "ansi3"] : ["✓", "ansi2"];
-      const up = it.svcs.filter((v) => v.up).length;
-      const sv = !it.svcs.length ? "서버 안 띄움" : up ? "서버 " + up + "/" + it.svcs.length + " 실행 중" : "서버 멈춤";
+      const sv = M.svcSum(it.svcs);
       return [this.dot(t, d.current ? "ansi5" : "border"), this.lines(t, M.base(d.path) + (it.main ? "  · 원래 저장소" : ""), (d.branch || "") + " · " + d.head + " · " + sv), div().text_size(12).text_color(col(t, ch[1])).child(ch[0])];
     }
     if (it.kind === "svc") {
-      return [div().w(it.sub ? 16 : 0).flex_none(), this.dot(t, d.up ? "ansi2" : "dim"), this.lines(t, it.sub ? d.name : d.instance + "/" + d.name, d.up ? "실행 중" : "멈춤"), div().text_size(12).text_color(t.dim).child(d.port ? ":" + d.port : "")];
+      const [label, c, note] = M.svcLine(d);
+      return [div().w(it.sub ? 16 : 0).flex_none(), this.dot(t, c), this.lines(t, it.sub ? d.name : d.instance + "/" + d.name, label + (note ? " · " + note : "")), div().text_size(12).text_color(t.dim).child(d.port ? ":" + d.port : "")];
     }
     if (it.kind === "chk") {
       const need = M.required(d);
@@ -480,8 +480,8 @@ export default class Kitdeck extends View {
           .child(this.button(t, "kd-wt-codex", h_flex().gap(6).items_center().child(icon("sparkles", 13, t.foreground)).child("Codex 시작"),
             () => run("tab.new", { folder: d.path, argv: ["codex", "--no-daemon"] })))));
     } else if (it.kind === "svc") {
-      box.child(title(d.instance + "/" + d.name)).child(h_flex().child(this.chip(t, d.up ? "실행 중" : "멈춤", null, d.up ? "ansi2" : "dim")))
-        .child(this.kv(t, [["mode", d.mode], ["port", d.port], ["pid", d.pid], ["open", d.open], ["commit", d.commit], ["시작", d.started_at]]));
+      box.child(title(d.instance + "/" + d.name)).child(h_flex().child(this.chip(t, M.svcLine(d)[0], null, M.svcLine(d)[1])))
+        .child(this.kv(t, [["mode", d.mode], ["지정 포트", d.want], ["port", d.up ? d.port : null], ["pid", d.pid], ["open", d.open], ["commit", d.commit], ["시작", d.started_at]]));
       if (d.log) box.child(loc(d.log)).child(this.mono(t, this.loadText(d.log, cx, 300)));
     } else if (it.kind === "skill") {
       box.child(h_flex().gap(8).items_center().child(div().flex_1().min_w(0).text_size(16).font_semibold().text_color(t.foreground).font_family(settings().font_family ?? "Menlo").child(it.cmd + (it.codex ? " · " + it.codex : "")))

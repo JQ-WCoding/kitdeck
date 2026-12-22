@@ -159,11 +159,12 @@ export default function Panel({ cwd, platform, onPopup, onTypeAgent, onOpenAgent
       body = <>{it.proj ? <FileText className="muted" aria-label="프로젝트 스킬" /> : <WandSparkles className="muted" aria-label="devkit 스킬" />}<span className="lines"><span className="l1 mono" data-tip={"스킬 명령 · Claude Code " + it.cmd + (it.codex ? " · Codex " + it.codex : " (Claude Code 전용)")}>{it.cmd}{it.codex ? <span className="dim"> · {it.codex}</span> : null} {d.user_only ? <Pill label="직접 실행" c="ansi3" /> : null}</span><span className="l2">{d.description || ""}</span></span></>;
     } else if (it.kind === "wt") {
       const ch = d.changes == null ? ["폴더 없음", "ansi1"] : d.changes ? ["±" + d.changes, "ansi3"] : [<Check aria-label="변경 없음" />, "ansi2"] as const;
-      const up = it.svcs.filter((v: { up: boolean }) => v.up).length;
-      const sv = !it.svcs.length ? "서버 안 띄움" : up ? "서버 " + up + "/" + it.svcs.length + " 실행 중" : "서버 멈춤";
+      const sv = M.svcSum(it.svcs);
       body = <><Dot c={d.current ? "ansi5" : "border"} tip={worktreeTip(d.current)} /><Lines tip={"워크트리 · " + d.path + " · 커밋 " + d.head + " · " + sv} a={M.base(d.path) + (it.main ? "  · 원래 저장소" : "")} b={(d.branch || "") + " · " + d.head + " · " + sv} /><span className="side small" data-tip={changesTip(d.changes)} style={{ color: col(ch[1]) }}>{ch[0]}</span></>;
     } else if (it.kind === "svc") {
-      body = <><span style={{ width: it.sub ? 16 : 0, flex: "none" }} /><Dot c={d.up ? "ansi2" : "dim"} tip={d.up ? "서버 실행 중" : "서버 멈춤"} /><Lines a={it.sub ? d.name : d.instance + "/" + d.name} b={d.up ? "실행 중" : "멈춤"} /><span className="side dim small" data-tip={"서버 포트 " + d.port}>{d.port ? ":" + d.port : ""}</span></>;
+      const [label, c, note] = M.svcLine(d);
+      body = <><span style={{ width: it.sub ? 16 : 0, flex: "none" }} /><Dot c={c} tip={label} /><Lines a={it.sub ? d.name : d.instance + "/" + d.name} b={note} tip={note || label} />
+        <span className="side"><Pill label={label} c={c} />{d.port ? <span className="small mono" data-tip={(d.up ? "실행 중인 포트 " : "지정 포트 ") + d.port} style={{ color: col(d.up ? c : "dim") }}>:{d.port}</span> : null}</span></>;
     } else if (it.kind === "chk") {
       const need = M.required(d);
       body = <><span style={{ width: 14, color: col(d.ok ? "ansi2" : need ? "ansi3" : "dim") }}>{d.ok ? <CircleCheck aria-label="세팅 완료" /> : need ? <CircleAlert aria-label="필수 세팅 누락" /> : <CircleMinus aria-label="아직 사용하지 않는 선택 세팅" />}</span><span className="lines"><span className="l1" style={{ color: need || d.ok ? undefined : "var(--muted)" }}>{(M.CHECK[d.id] || [d.id])[0]}</span></span><span className="side dim small" data-tip={d.detail ? "세팅 상세 · " + d.detail : undefined}>{d.detail || ""}</span></>;
@@ -231,7 +232,7 @@ export default function Panel({ cwd, platform, onPopup, onTypeAgent, onOpenAgent
             : <div className="btns"><button className="btn" data-tip="Claude Code에서 /devkit:setup 실행" onClick={() => act("/devkit:setup")}>{M.setupGaps(s, plugin) ? "빠진 세팅 채우기" : "세팅 다시 보기"}</button></div>;
         })() : null}
         {s && tab === "run" ? (() => {
-          const up = s.services.some((v: { up: boolean }) => v.up);
+          const up = M.canStop(s);
           return <div className="btns"><button className="btn" data-tip={"Claude Code에서 /devkit:run-app " + (up ? "down" : "up") + " 실행"} onClick={() => act(up ? "/devkit:run-app down" : "/devkit:run-app up")}>{up ? <Square /> : <Play />}{up ? "앱 멈추기" : "앱 띄우기"}</button></div>;
         })() : null}
         {tab === "rules" ? <div className="dim small legend"><Pill label="항상" c="accent" /> 처음에 읽음 <Pill label="필요 시" c="ansi6" /> 링크를 따라 읽음 <Pill label="연결 없음" c="ansi3" /> 안 읽힐 수 있음</div> : null}
@@ -273,7 +274,7 @@ type PrevProps = {
 function Preview({ it, snap, root, plugin, arm, armOr, archive, onTypeAgent, onOpenAgent, jumpDoc }: PrevProps) {
   const d = it.d;
   const Loc = ({ p }: { p: string }) => <div className="loc mono">{p}</div>;
-  const fields: Record<string, string> = { branch: "브랜치", HEAD: "현재 커밋", mode: "실행 방식", port: "서버 포트", pid: "프로세스 ID", open: "접속 위치", commit: "실행한 커밋" };
+  const fields: Record<string, string> = { branch: "브랜치", HEAD: "현재 커밋", mode: "실행 방식", port: "지금 실행 중인 포트", "지정 포트": ".devkit/runtime.json 에 적힌 포트 (worktree는 run-app이 정한 포트)", pid: "프로세스 ID", open: "접속 위치", commit: "실행한 커밋" };
   const Kv = ({ pairs }: { pairs: [string, unknown][] }) => <div className="kv">{pairs.map(([k, v]) => <div key={k} data-tip={fields[k]}><span>{k}</span><span>{v == null ? "-" : String(v)}</span></div>)}</div>;
   if (it.kind === "task") {
     const p = M.taskLine(d);
@@ -310,8 +311,9 @@ function Preview({ it, snap, root, plugin, arm, armOr, archive, onTypeAgent, onO
     {d.changes != null ? <div className="btns"><button className="btn primary" data-tip="이 워크트리에서 Claude Code 시작" onClick={() => onOpenAgent(d.path, "claude")}><agentIcons.claude />Claude</button><button className="btn" data-tip="이 워크트리에서 Codex 시작" onClick={() => onOpenAgent(d.path, "codex")}><agentIcons.codex />Codex</button></div> : null}
   </div>;
   if (it.kind === "svc") return <div className="prev">
-    <h3>{d.instance}/{d.name}</h3><div className="chips"><Chip tip={d.up ? "서버 실행 중" : "서버 멈춤"} c={d.up ? "ansi2" : "dim"}>{d.up ? "실행 중" : "멈춤"}</Chip></div>
-    <Kv pairs={[["mode", d.mode], ["port", d.port], ["pid", d.pid], ["open", d.open], ["commit", d.commit], ["시작", d.started_at]]} />
+    <h3>{d.instance}/{d.name}</h3><div className="chips"><Pill label={M.svcLine(d)[0]} c={M.svcLine(d)[1]} />{M.svcLine(d)[2] ? <Chip>{M.svcLine(d)[2]}</Chip> : null}</div>
+    {d.external ? <div className="dim small">run-app이 아니라 터미널·IDE 등에서 직접 띄운 서버입니다. 로그는 띄운 곳에서 보고, 멈출 때도 그곳에서 멈춥니다.</div> : null}
+    <Kv pairs={[["mode", d.mode], ["지정 포트", d.want], ["port", d.up ? d.port : null], ["pid", d.pid], ["open", d.open], ["commit", d.commit], ["시작", d.started_at]]} />
     {d.log ? <><Loc p={d.log} /><Raw path={d.log} tail={300} /></> : null}
   </div>;
   if (it.kind === "skill") return <div className="prev">

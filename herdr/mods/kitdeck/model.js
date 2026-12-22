@@ -94,6 +94,23 @@ export function taskLine(d) {
   if (!r) return [d.approved ? "분석 승인됨" : d.doc ? "분석 중" : "기록", "muted"];
   return [(KIND[r.kind] || r.kind) + " " + (r.verdict === "PARTIAL" ? "PART" : r.verdict || ""), VERD[r.verdict] || "muted"];
 }
+// A server's state, its colour and a note: running (on the configured port or not), starting, its port taken, or stopped.
+export function svcLine(d) {
+  if (d.up && d.want && d.port !== d.want) return ["다른 포트", "ansi3", "지정 :" + d.want + " → 실제 :" + d.port];
+  if (d.up) return ["실행 중", "ansi2", (d.want ? "지정 포트대로" : "") + (d.external ? (d.want ? " · " : "") + "직접 띄움" : "")];
+  if (d.starting) return ["켜는 중", "ansi3", "포트가 열리기를 기다리는 중"];
+  if (d.conflict) return ["포트 사용 중", "ansi1", ":" + d.want + " 을 다른 프로세스가 사용 · " + d.conflict];
+  return ["멈춤", "dim", ""];
+}
+export function svcBad(d) { return !d.up ? !!d.conflict : !!d.want && d.port !== d.want; }
+// The servers of one checkout in a few words.
+export function svcSum(svcs) {
+  if (!svcs.length) return "서버 안 띄움";
+  const up = svcs.filter((v) => v.up).length, bad = svcs.some(svcBad);
+  return (up ? "서버 " + up + "/" + svcs.length + " 실행 중" : svcs.some((v) => v.starting) ? "서버 켜는 중" : "서버 멈춤") + (bad ? " · 포트 확인 필요" : "");
+}
+// Whether run-app has something to stop here; it cannot stop a server started outside it.
+export function canStop(s) { return s.services.some((v) => (v.up || v.starting) && !v.external); }
 export function daysAgo(d) { return (Date.now() / 1000 - d.updated) / DAY; }
 export function isOld(d) { return daysAgo(d) > OLD_DAYS; }
 
@@ -185,7 +202,7 @@ function overview(s, plugin, fold) {
     row("ov_now", "run", "w:" + w.path, w.current ? "ansi5" : "border", (w.branch || base(w.path)) + (w.current ? "" : "  · worktree"), base(w.path),
       w.changes == null ? null : w.changes ? ["±" + w.changes, "ansi3"] : ["변경 없음", "ansi2"]);
   });
-  s.services.forEach((v) => { if (v.up) row("ov_now", "run", "s:" + v.instance + "/" + v.name, "ansi2", v.instance + "/" + v.name, "실행 중", v.port ? [":" + v.port, "dim"] : null); });
+  s.services.forEach((v) => { if (v.up) row("ov_now", "run", "s:" + v.instance + "/" + v.name, svcLine(v)[1], v.instance + "/" + v.name, [svcLine(v)[0], svcLine(v)[2]].filter(Boolean).join(" · "), v.port ? [":" + v.port, "dim"] : null); });
   // The tasks touched this week, newest first, each with what ran last.
   s.tasks.slice().sort((a, b) => b.updated - a.updated).filter((x) => daysAgo(x) <= RECENT_DAYS).slice(0, 5).forEach((x) => {
     const line = taskLine(x);
@@ -193,6 +210,7 @@ function overview(s, plugin, fold) {
     row("ov_work", "tasks", "t:" + x.id, line[1], x.title || x.id, notes, { pill: line });
   });
   setupRows(s, plugin).forEach((c) => { if (!c.ok && required(c)) row("ov_look", "setup", "c:" + c.id, "ansi3", (CHECK[c.id] || [c.id])[0], c.id.indexOf("devkit_") === 0 ? c.detail : "아직 세팅 안 됨"); });
+  s.services.forEach((v) => { if (svcBad(v)) row("ov_look", "run", "s:" + v.instance + "/" + v.name, svcLine(v)[1], v.instance + "/" + v.name, svcLine(v)[2]); });
   ruleTree(s, fold).forEach((r) => { if (r.mode === "none") row("ov_look", "rules", "d:" + r.d.path, "ansi3", r.d.title || r.d.name, "아무 데서도 연결 안 된 규칙 문서"); });
   const runs = [];
   s.tasks.forEach((x) => x.runs.forEach((r) => runs.push([r, "tasks", "t:" + x.id, x.title || x.id])));

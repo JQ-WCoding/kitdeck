@@ -138,6 +138,8 @@ function menu(theme: string) {
       { label: "devkit 패널", accelerator: k("Cmd+Alt+B", "Ctrl+Alt+B"), click: send("togglePanel") },
       { label: "다음 탭", accelerator: k("Cmd+Shift+]", "Ctrl+Tab"), click: send("nextTab") },
       { label: "이전 탭", accelerator: k("Cmd+Shift+[", "Ctrl+Shift+Tab"), click: send("prevTab") },
+      { label: "다음 세션", accelerator: k("Cmd+]", "Ctrl+Shift+]"), click: send("nextPane") },
+      { label: "이전 세션", accelerator: k("Cmd+[", "Ctrl+Shift+["), click: send("prevPane") },
       ...tabs,
       { type: "separator" },
       { label: "테마: Navy", type: "radio", checked: theme !== "graphite", click: pickTheme("navy") },

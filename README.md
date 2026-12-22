@@ -21,7 +21,8 @@ Install: download `kitdeck-app-macos-arm64.dmg` (Apple silicon), `kitdeck-app-ma
 | | macOS | Windows |
 |---|---|---|
 | New tab / add project | ⌘T / ⌘N | Ctrl+Shift+T / Ctrl+Shift+N |
-| Split right / down | ⌘D / ⇧⌘D | Ctrl+Shift+O / Ctrl+Shift+E |
+| Split right / down (or drag a tab onto a terminal) | ⌘D / ⇧⌘D | Ctrl+Shift+O / Ctrl+Shift+E |
+| Previous / next session (split panes too) | ⌘[ / ⌘] | Ctrl+Shift+[ / Ctrl+Shift+] |
 | Close pane | ⌘W | Ctrl+Shift+W |
 | Sidebar / devkit panel | ⌘B / ⌥⌘B | Ctrl+Shift+B / Ctrl+Alt+B |
 | DB connections | ⇧⌘E | Ctrl+Shift+K |
@@ -36,7 +37,7 @@ On Windows plain Ctrl+C, D and W stay with the shell. Codex starts as `codex --n
 
 ## What it adds
 
-- **devkit panel** (right): Overview, Rules (the router doc and `docs/rules` with backlinks), Skills, Work records (`.devkit/work`), Run (checkouts and run-app servers with logs) and Setup. Fold it with **⌥⌘B** or the **devkit** button in the tab bar.
+- **devkit panel** (right): Overview, Rules (the router doc and `docs/rules` with backlinks), Skills, Work records (`.devkit/work`), Run (checkouts and their servers with logs: running, starting or stopped, whoever started them, and whether they are on the port `.devkit/runtime.json` gives them) and Setup. Fold it with **⌥⌘B** or the **devkit** button in the tab bar.
 - **Sidebar**: Herdr's Spaces and Agents, with each devkit repo's setup score, tasks this week and servers up.
 - **Status bar** (under the terminal): what the focused Claude session is doing and which devkit skill it runs, and the plan limits: Claude Code's 5H/7D and each Codex limit, with the time to each reset.
 - **Themes**: `kitdeck-navy` (default) and `kitdeck-graphite`.

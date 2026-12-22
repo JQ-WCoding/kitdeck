@@ -26,4 +26,4 @@ export type Limits = {
   claude?: { updated_at?: number; windows?: Record<string, LimitWindow> } | null;
   codex?: { plan?: string; limits?: { id: string; model?: string | null; name?: string | null; primary?: LimitWindow | null; secondary?: LimitWindow | null }[] } | null;
 };
-export type MenuCmd = "newTab" | "splitRight" | "splitDown" | "closePane" | "toggleSidebar" | "togglePanel" | "db" | "addProject" | "theme:navy" | "theme:graphite" | "nextTab" | "prevTab" | "find" | "clear" | "fontBigger" | "fontSmaller" | "fontReset" | `tab${number}`;
+export type MenuCmd = "newTab" | "splitRight" | "splitDown" | "closePane" | "toggleSidebar" | "togglePanel" | "db" | "addProject" | "theme:navy" | "theme:graphite" | "nextTab" | "prevTab" | "nextPane" | "prevPane" | "find" | "clear" | "fontBigger" | "fontSmaller" | "fontReset" | `tab${number}`;

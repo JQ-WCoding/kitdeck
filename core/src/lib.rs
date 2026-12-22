@@ -166,14 +166,23 @@ pub struct Worktree {
     pub current: bool,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Default)]
 pub struct Service {
     pub instance: String,
     pub name: String,
     pub mode: Option<String>,
+    /// The port it runs on, else the one it should run on.
     pub port: Option<u16>,
+    /// The port runtime.json gives it in this checkout; None in a worktree run-app has given no slot yet.
+    pub want: Option<u16>,
     pub pid: Option<i64>,
     pub up: bool,
+    /// Its process runs but does not listen yet.
+    pub starting: bool,
+    /// Running, but not started by run-app (an IDE, a terminal), so run-app cannot stop it.
+    pub external: bool,
+    /// Not running while this process from elsewhere holds its port.
+    pub conflict: Option<String>,
     pub commit: Option<String>,
     pub started_at: Option<String>,
     pub open: Option<String>,
@@ -256,8 +265,20 @@ impl Scanner {
                 .map(|d| d.flatten().filter(|e| e.path().is_dir()).count())
                 .unwrap_or(0),
             worktrees: self.git_info.worktrees.clone(),
-            services: services(&devkit.join("runtime")),
+            services: services(&devkit, &self.checkouts()),
         }
+    }
+
+    /// (run-app instance, real path) of each checkout: "main", and each worktree by its folder name.
+    fn checkouts(&self) -> Vec<(String, PathBuf)> {
+        let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let mut out = vec![("main".to_string(), real(&self.root))];
+        for w in self.git_info.worktrees.iter().map(|w| Path::new(&w.path)) {
+            if !same_path(w, &self.root) {
+                out.push((file_name(w), real(w)));
+            }
+        }
+        out
     }
 
     fn read_git(&self) -> GitInfo {
@@ -1003,38 +1024,300 @@ pub fn task_status(has_analysis: bool, approved_at: Option<f64>, records: &[Run]
     st
 }
 
-fn services(runtime: &Path) -> Vec<Service> {
+/// Ports from .devkit/runtime.json (devkit's runtime.py): a worktree's slot k shifts each of them by k * 10.
+const PORT_STEP: u16 = 10;
+/// Listeners from here up are ephemeral (debuggers, build daemons), not a server someone picked a port for.
+const EPHEMERAL: u16 = 32768;
+/// Java and Node debuggers, which a server opens before its own port.
+const DEBUGGERS: [u16; 2] = [5005, 9229];
+
+/// A long-running service of .devkit/runtime.json.
+struct Configured {
+    name: String,
+    port: Option<u16>,
+    cwd: String,
+    open: Option<String>,
+}
+
+/// A process listening on a local TCP port.
+struct Listener {
+    pid: i64,
+    /// Its process group; run-app starts each service as the leader of its own.
+    group: i64,
+    command: String,
+    port: u16,
+    cwd: PathBuf,
+}
+
+fn configured(file: &Path) -> Vec<Configured> {
+    let v = fs::read(file)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .unwrap_or_default();
+    let list = v.get("services").and_then(Value::as_array);
+    list.into_iter()
+        .flatten()
+        .filter(|s| s.get("mode").and_then(Value::as_str) != Some("once"))
+        .filter_map(|s| {
+            let text = |k: &str| s.get(k).and_then(Value::as_str).map(str::to_string);
+            Some(Configured {
+                name: text("name")?,
+                port: s
+                    .get("port")
+                    .and_then(Value::as_u64)
+                    .and_then(|p| u16::try_from(p).ok()),
+                cwd: text("cwd").unwrap_or_else(|| ".".into()),
+                open: text("open").or_else(|| text("health").filter(|h| h.starts_with("http"))),
+            })
+        })
+        .collect()
+}
+
+/// What run-app recorded for one checkout: its port slot and the services it started.
+fn recorded(inst: &Path) -> Option<(u16, Vec<Service>)> {
+    let v = serde_json::from_slice::<Value>(&fs::read(inst.join("state.json")).ok()?).ok()?;
+    let slot = v.get("slot").and_then(Value::as_u64).unwrap_or(0);
+    let list = v.get("services").and_then(Value::as_object)?;
+    let list = list.iter().map(|(name, e)| {
+        let s = |k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
+        let pid = e.get("pid").and_then(Value::as_i64);
+        let port = e
+            .get("port")
+            .and_then(Value::as_u64)
+            .and_then(|p| u16::try_from(p).ok());
+        let alive = pid.is_some_and(pid_alive);
+        // run-app hands a "launch" service to the OS or a daemon and has no pid for it.
+        let launched = s("mode").as_deref() == Some("launch") && port.is_some();
+        let up = (alive || launched) && port.is_none_or(port_open);
+        Service {
+            instance: file_name(inst),
+            name: name.clone(),
+            mode: s("mode"),
+            port,
+            want: port,
+            pid,
+            up,
+            starting: alive && !up,
+            commit: s("commit"),
+            started_at: s("started_at"),
+            open: s("open"),
+            log: s("log"),
+            ..Service::default()
+        }
+    });
+    Some((u16::try_from(slot).unwrap_or(0), list.collect()))
+}
+
+/// Each checkout's servers: those run-app started, and those of runtime.json that run without it. The main checkout
+/// also lists the configured servers that are not running.
+fn services(devkit: &Path, checkouts: &[(String, PathBuf)]) -> Vec<Service> {
+    let config = configured(&devkit.join("runtime.json"));
+    let mut slots: HashMap<String, u16> = HashMap::from([("main".into(), 0)]);
     let mut out = Vec::new();
-    for inst in subdirs(runtime) {
-        let Some(v) = fs::read(inst.join("state.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        else {
-            continue;
+    for inst in subdirs(&devkit.join("runtime")) {
+        if let Some((slot, list)) = recorded(&inst) {
+            slots.insert(file_name(&inst), slot);
+            out.extend(list);
+        }
+    }
+    if config.iter().any(|c| c.port.is_some()) {
+        add_running(&mut out, &config, &slots, checkouts, listeners().as_deref());
+    }
+    out
+}
+
+fn add_running(
+    out: &mut Vec<Service>,
+    config: &[Configured],
+    slots: &HashMap<String, u16>,
+    checkouts: &[(String, PathBuf)],
+    listeners: Option<&[Listener]>,
+) {
+    let all = listeners.unwrap_or_default();
+    let server_port = |l: &Listener| l.port < EPHEMERAL && !DEBUGGERS.contains(&l.port);
+    // A server run-app started that opened another port than the one it was given.
+    for s in out.iter_mut().filter(|s| s.starting) {
+        let own = all
+            .iter()
+            .filter(|l| Some(l.group) == s.pid && server_port(l));
+        if let Some(l) = own.min_by_key(|l| s.port.unwrap_or(0).abs_diff(l.port)) {
+            (s.up, s.starting, s.port) = (true, false, Some(l.port));
+        }
+    }
+    let run_app: HashSet<i64> = out
+        .iter()
+        .filter(|s| s.up || s.starting)
+        .filter_map(|s| s.pid)
+        .collect();
+    // A worktree can sit inside the main checkout, so a process belongs to the deepest one.
+    let owner = |cwd: &Path| {
+        checkouts
+            .iter()
+            .filter(|(_, root)| cwd.starts_with(root))
+            .max_by_key(|(_, root)| root.components().count())
+            .map(|(name, _)| name)
+    };
+    for (inst, root) in checkouts {
+        let want = |c: &Configured| {
+            let slot = slots.get(inst)?;
+            Some(c.port?.saturating_add(slot.saturating_mul(PORT_STEP)))
         };
-        let Some(map) = v.get("services").and_then(Value::as_object) else {
-            continue;
+        let here: Vec<&Listener> = all
+            .iter()
+            .filter(|l| owner(&l.cwd) == Some(inst) && !run_app.contains(&l.group))
+            .collect();
+        // On its own port, a process in the service's folder or in one above it (an IDE may start it from the root).
+        let around = |c: &Configured, l: &Listener| {
+            let dir = root.join(&c.cwd);
+            l.cwd.starts_with(&dir) || dir.starts_with(&l.cwd)
         };
-        for (name, e) in map {
-            let s = |k: &str| e.get(k).and_then(Value::as_str).map(str::to_string);
-            let pid = e.get("pid").and_then(Value::as_i64);
-            let port = e
-                .get("port")
-                .and_then(Value::as_u64)
-                .and_then(|p| u16::try_from(p).ok());
-            let up = pid.is_some_and(pid_alive) && port.is_none_or(port_open);
-            out.push(Service {
-                instance: file_name(&inst),
-                name: name.clone(),
-                mode: s("mode"),
-                port,
-                pid,
-                up,
-                commit: s("commit"),
-                started_at: s("started_at"),
-                open: s("open"),
-                log: s("log"),
+        let mut found: Vec<Option<&Listener>> = config
+            .iter()
+            .map(|c| {
+                here.iter()
+                    .copied()
+                    .find(|l| Some(l.port) == want(c) && around(c, l))
+            })
+            .collect();
+        // On another port, the folder tells: the service with the deepest folder around the process, and of several
+        // there the one with the nearest port. A process that already is a service is not a second one.
+        let depth = |c: &Configured, l: &Listener| {
+            let dir = root.join(&c.cwd);
+            l.cwd.starts_with(&dir).then(|| dir.components().count())
+        };
+        let far = |c: &Configured, l: &Listener| {
+            let port = want(c).or(c.port);
+            port.map(|p| p.abs_diff(l.port))
+        };
+        for (i, c) in config.iter().enumerate() {
+            let known = out
+                .iter()
+                .any(|s| &s.instance == inst && s.name == c.name && (s.up || s.starting));
+            if found[i].is_some() || known || c.port.is_none() {
+                continue;
+            }
+            let mine = here.iter().copied().filter(|l| {
+                let Some(d) = depth(c, l) else {
+                    return false;
+                };
+                server_port(l)
+                    && !found.iter().flatten().any(|f| f.pid == l.pid)
+                    && !config.iter().any(|o| {
+                        let od = depth(o, l);
+                        // None (no port) sorts before any distance: that service cannot be told apart by port.
+                        o.name != c.name && (od > Some(d) || od == Some(d) && far(o, l) < far(c, l))
+                    })
             });
+            found[i] = mine.min_by_key(|l| far(c, l));
+        }
+        for (c, found) in config.iter().zip(found) {
+            if c.port.is_none() {
+                continue;
+            }
+            let want_port = want(c);
+            let known = out
+                .iter()
+                .position(|s| &s.instance == inst && s.name == c.name);
+            if let Some(i) = known {
+                out[i].want = want_port;
+                if out[i].up || out[i].starting || out[i].mode.as_deref() == Some("launch") {
+                    continue;
+                }
+            }
+            // Without lsof only the port itself can be tried, not who holds it.
+            let open_only = listeners.is_none() && want_port.is_some_and(port_open);
+            let up = found.is_some() || open_only;
+            if !up && known.is_none() && inst != "main" {
+                continue;
+            }
+            let port = found.map(|l| l.port).or(want_port);
+            let holder = all.iter().find(|l| !up && Some(l.port) == want_port);
+            let now = Service {
+                instance: inst.clone(),
+                name: c.name.clone(),
+                port,
+                want: want_port,
+                pid: found.map(|l| l.pid),
+                up,
+                external: up,
+                conflict: holder
+                    .map(|l| format!("{} (pid {}) · {}", l.command, l.pid, show(&l.cwd))),
+                open: port.zip(c.open.as_ref()).and_then(|(p, o)| {
+                    let o = o.replace("{port}", &p.to_string());
+                    (!o.contains('{')).then_some(o)
+                }),
+                ..Service::default()
+            };
+            match known {
+                Some(i) if !up => out[i].conflict = now.conflict,
+                Some(i) => out[i] = now,
+                None => out.push(now),
+            }
+        }
+    }
+    // Listed in the order of runtime.json, whoever started what first.
+    let place = |s: &Service| config.iter().position(|c| c.name == s.name);
+    out.sort_by_key(|s| place(s).unwrap_or(usize::MAX));
+}
+
+/// Local TCP listeners of this user with the folder each process runs in; None where lsof is missing (Windows).
+fn listeners() -> Option<Vec<Listener>> {
+    if cfg!(windows) {
+        return None;
+    }
+    let lsof = |args: &[&str]| {
+        let mac = Path::new("/usr/sbin/lsof"); // not on the PATH of an app started from the Finder
+        Command::new(if mac.exists() { mac } else { Path::new("lsof") })
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let ports = parse_listeners(&lsof(&["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpgcn"])?);
+    let mut pids: Vec<String> = ports.iter().map(|p| p.0.to_string()).collect();
+    pids.dedup();
+    if pids.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut cwds = HashMap::new();
+    let mut pid = 0;
+    for line in lsof(&["-a", "-d", "cwd", "-Fpn", "-p", &pids.join(",")])?.lines() {
+        if let Some(p) = line.strip_prefix('p') {
+            pid = p.parse().unwrap_or(0);
+        } else if let Some(dir) = line.strip_prefix('n') {
+            cwds.insert(pid, PathBuf::from(dir));
+        }
+    }
+    let list = ports
+        .into_iter()
+        .map(|(pid, group, command, port)| Listener {
+            cwd: cwds.get(&pid).cloned().unwrap_or_default(),
+            pid,
+            group,
+            command,
+            port,
+        });
+    Some(list.collect())
+}
+
+/// (pid, process group, command, port) from `lsof -Fpgcn`, one per process and port (IPv4 and IPv6 give two lines).
+fn parse_listeners(text: &str) -> Vec<(i64, i64, String, u16)> {
+    let (mut pid, mut group, mut command) = (0, 0, String::new());
+    let mut out: Vec<(i64, i64, String, u16)> = Vec::new();
+    for line in text.lines() {
+        if let Some(p) = line.strip_prefix('p') {
+            pid = p.parse().unwrap_or(0);
+        } else if let Some(g) = line.strip_prefix('g') {
+            group = g.parse().unwrap_or(0);
+        } else if let Some(c) = line.strip_prefix('c') {
+            command = c.to_string();
+        } else if let Some(n) = line.strip_prefix('n') {
+            let port = n.rsplit(':').next().and_then(|p| p.parse().ok());
+            if let Some(port) = port.filter(|p| !out.iter().any(|x| x.0 == pid && x.3 == *p)) {
+                out.push((pid, group, command.clone(), port));
+            }
         }
     }
     out
@@ -1058,9 +1341,9 @@ fn pid_alive(pid: i64) -> bool {
     if pid <= 0 {
         return false;
     }
-    // Signal 0 only checks that the process exists; EPERM means it exists under another user.
-    let rc = unsafe { libc::kill(pid, 0) };
-    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    // Signal 0 only checks that the process exists. run-app starts each service as a group leader, so a pid
+    // that is not one was reused by something else.
+    unsafe { libc::kill(pid, 0) == 0 && libc::getpgid(pid) == pid }
 }
 
 #[cfg(windows)]
@@ -1332,6 +1615,204 @@ mod tests {
         );
         assert!(t5.human);
         assert_eq!(s.loose_runs.len(), 1);
+    }
+
+    #[test]
+    fn servers_started_outside_run_app() {
+        let config =
+            [("api", 8001, "api"), ("web", 3001, "web")].map(|(n, port, cwd)| Configured {
+                name: n.into(),
+                port: Some(port),
+                cwd: cwd.into(),
+                open: Some("http://localhost:{port}/".into()),
+            });
+        let checkouts = [
+            ("main".to_string(), PathBuf::from("/r")),
+            ("wt".to_string(), PathBuf::from("/r/worktrees/wt")),
+        ];
+        let on = |port, cwd: &str| Listener {
+            pid: 7,
+            group: 7,
+            command: "node".into(),
+            port,
+            cwd: cwd.into(),
+        };
+        let run = |slots: &[(&str, u16)], ls: Option<&[Listener]>| {
+            let slots = slots.iter().map(|(n, k)| (n.to_string(), *k)).collect();
+            let mut out = Vec::new();
+            add_running(&mut out, &config, &slots, &checkouts, ls);
+            out
+        };
+        let row = |s: &Service| (s.instance.clone(), s.name.clone(), s.up, s.port, s.want);
+        let main = [("main", 0)];
+
+        // On its port; the build daemon in the api folder (ephemeral port) is not the api.
+        let s = run(&main, Some(&[on(3001, "/r/web"), on(53211, "/r/api")]));
+        assert_eq!(s.len(), 2, "an idle worktree lists nothing");
+        assert_eq!(
+            row(&s[0]),
+            ("main".into(), "api".into(), false, Some(8001), Some(8001))
+        );
+        assert_eq!(
+            row(&s[1]),
+            ("main".into(), "web".into(), true, Some(3001), Some(3001))
+        );
+        assert!(s[1].external && s[1].conflict.is_none());
+        assert_eq!(s[1].open.as_deref(), Some("http://localhost:3001/"));
+
+        // On another port, while a process of another folder holds the configured one.
+        let s = run(&main, Some(&[on(3002, "/r/web/src"), on(3001, "/other")]));
+        assert_eq!(
+            (s[1].up, s[1].port, s[1].want),
+            (true, Some(3002), Some(3001))
+        );
+        // Not running, and the port is taken.
+        let s = run(&main, Some(&[on(3001, "/r/website")]));
+        assert!(!s[1].up && !s[1].external);
+        assert_eq!(s[1].conflict.as_deref(), Some("node (pid 7) · /r/website"));
+
+        // The api on the web server's port is the api on a wrong port, not the web server.
+        let s = run(&main, Some(&[on(3001, "/r/api")]));
+        assert_eq!(
+            (s[0].up, s[0].port, s[0].want),
+            (true, Some(3001), Some(8001))
+        );
+        assert!(!s[1].up && s[1].conflict.is_some());
+
+        // A worktree inside the main checkout is its own: no comparison without a slot, shifted ports with one.
+        let wt = [on(3011, "/r/worktrees/wt/web")];
+        let s = run(&main, Some(&wt));
+        assert!(!s[1].up);
+        assert_eq!(
+            row(&s[2]),
+            ("wt".into(), "web".into(), true, Some(3011), None)
+        );
+        let s = run(&[("main", 0), ("wt", 2)], Some(&wt));
+        assert_eq!((s[2].port, s[2].want), (Some(3011), Some(3021)));
+    }
+
+    /// add_running over one checkout /r: config (name, port, cwd), listeners (pid, group, port, cwd).
+    fn main_only(
+        mut out: Vec<Service>,
+        config: &[(&str, Option<u16>, &str)],
+        listeners: &[(i64, i64, u16, &str)],
+    ) -> Vec<Service> {
+        let config: Vec<Configured> = config
+            .iter()
+            .map(|&(name, port, cwd)| Configured {
+                name: name.into(),
+                port,
+                cwd: cwd.into(),
+                open: None,
+            })
+            .collect();
+        let ls: Vec<Listener> = listeners
+            .iter()
+            .map(|&(pid, group, port, cwd)| Listener {
+                pid,
+                group,
+                command: "node".into(),
+                port,
+                cwd: cwd.into(),
+            })
+            .collect();
+        let slots = HashMap::from([("main".to_string(), 0)]);
+        let root = [("main".to_string(), PathBuf::from("/r"))];
+        add_running(&mut out, &config, &slots, &root, Some(&ls));
+        out
+    }
+
+    #[test]
+    fn a_process_is_matched_to_one_service() {
+        let up = |s: &[Service]| s.iter().map(|s| s.up).collect::<Vec<_>>();
+        let two = [("api", Some(8001), "."), ("web", Some(3001), ".")];
+        // In a shared folder: the service with the nearest port.
+        assert_eq!(
+            up(&main_only(vec![], &two, &[(7, 7, 3002, "/r")])),
+            [false, true]
+        );
+        // The web server's second port and its debugger are not the api.
+        let web = [(7, 7, 3001, "/r"), (7, 7, 7001, "/r"), (8, 8, 9229, "/r")];
+        assert_eq!(up(&main_only(vec![], &two, &web)), [false, true]);
+        // A process in the folder of a service without a port is not the one configured for the whole checkout.
+        let deeper = [("app", None, "app"), ("db", Some(51521), ".")];
+        let s = main_only(vec![], &deeper, &[(7, 7, 5173, "/r/app")]);
+        assert_eq!(up(&s), [false]);
+        // On the configured port the folder may be the checkout itself.
+        let sub = [("web", Some(3001), "web")];
+        let s = main_only(vec![], &sub, &[(7, 7, 3001, "/r")]);
+        assert!(s[0].up && s[0].external);
+    }
+
+    #[test]
+    fn run_app_servers_stay_run_apps() {
+        let config = [("db", Some(5432), "."), ("web", Some(3001), "web")];
+        let entry = |mode: &str, up, pid| Service {
+            instance: "main".into(),
+            name: "web".into(),
+            mode: Some(mode.into()),
+            port: Some(3001),
+            want: Some(3001),
+            pid,
+            up,
+            starting: !up && pid.is_some(),
+            log: Some("web.log".into()),
+            ..Service::default()
+        };
+        // Its process group opened another port: shown there, still run-app's, and nobody else's server.
+        let ls = [(9, 7, 3002, "/r/web")];
+        let s = main_only(vec![entry("serve", false, Some(7))], &config, &ls);
+        assert_eq!(
+            (s[1].up, s[1].starting, s[1].external, s[1].port, s[1].want),
+            (true, false, false, Some(3002), Some(3001))
+        );
+        assert!(s[1].log.is_some() && !s[0].up);
+        // Still starting while only its debugger listens.
+        let ls = [(9, 7, 9229, "/r/web")];
+        let s = main_only(vec![entry("serve", false, Some(7))], &config, &ls);
+        assert!(s[1].starting && !s[1].up);
+        // A launched service has no pid; whatever holds the port (a daemon) is not a conflict.
+        for up in [true, false] {
+            let ls = [(9, 9, 3001, "/elsewhere")];
+            let s = main_only(vec![entry("launch", up, None)], &config, &ls);
+            assert_eq!((s[1].up, s[1].external, &s[1].conflict), (up, false, &None));
+            assert!(s[1].log.is_some());
+        }
+        // The port was changed in runtime.json after the start.
+        let config = [("web", Some(3005), "web")];
+        let s = main_only(vec![entry("serve", true, Some(7))], &config, &[]);
+        assert_eq!((s[0].port, s[0].want), (Some(3001), Some(3005)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reused_pid_is_not_a_server() {
+        use std::os::unix::process::CommandExt;
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let mut leader = Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let seen = (pid_alive(child.id().into()), pid_alive(leader.id().into()));
+        for c in [&mut child, &mut leader] {
+            c.kill().unwrap();
+            c.wait().unwrap();
+        }
+        assert_eq!(seen, (false, true));
+    }
+
+    #[test]
+    fn lsof_output() {
+        let text = "p42\ng40\ncnode\nf11\nn[::1]:3001\nf12\nn127.0.0.1:3001\nf13\nn*:9229\np43\ng43\ncjava\nf9\nn*:8001\n";
+        assert_eq!(
+            parse_listeners(text),
+            vec![
+                (42, 40, "node".into(), 3001),
+                (42, 40, "node".into(), 9229),
+                (43, 43, "java".into(), 8001)
+            ]
+        );
     }
 
     #[test]
