@@ -1,20 +1,26 @@
 import type { AgentStatus } from "../../shared/ipc";
 import type { Node } from "./layout";
 
-export type Kind = "shell" | "claude" | "codex";
-export type Pane = { id: string; kind: Kind; cwd: string };
+export type Kind = "shell" | "claude" | "codex" | "file";
+// A file pane shows `file` (its last `tail` lines for a log); its cwd is the folder the panel showed when it was opened.
+export type Pane = { id: string; kind: Kind; cwd: string; file?: string; tail?: number };
 export type Tab = { id: string; root: Node; focus: string };
 
-export const KIND_LABEL: Record<Kind, string> = { shell: "터미널", claude: "Claude", codex: "Codex" };
+export const KIND_LABEL: Record<Kind, string> = { shell: "터미널", claude: "Claude", codex: "Codex", file: "파일" };
 // Codex 0.179 hands interactive sessions to a shared background server that runs hooks in its own
 // environment, so devkit's status hook would not see this pane's KITDECK_SESSION; --no-daemon keeps
 // the session (and its hooks) in the pane.
-export const STARTUP: Record<Kind, string | undefined> = { shell: undefined, claude: "claude", codex: "codex --no-daemon" };
+export const STARTUP: Record<Kind, string | undefined> = { shell: undefined, claude: "claude", codex: "codex --no-daemon", file: undefined };
 export const STATE_LABEL: Record<AgentStatus["state"], string> = { working: "작업 중", waiting: "입력 기다림", idle: "쉬는 중" };
 
 let n = 0;
 export const newId = (p: string) => p + Date.now().toString(36) + (n++).toString(36);
 export const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
+
+// What a pane is called in the tab bar.
+export const paneName = (p: Pane) => base(p.file ?? p.cwd).normalize("NFC");
+// Where a preview loads a file from (main/kdfile.ts).
+export const fileUrl = (p: string) => "kdfile://f" + (p.startsWith("/") ? p : (p.startsWith("\\\\") ? "" : "/") + p.replace(/\\/g, "/")).split("/").map(encodeURIComponent).join("/");
 
 // Whether a folder is this one or under it.
 export const inside = (dir: string, top: string) => dir === top || dir.startsWith(/[\\/]$/.test(top) ? top : top + (top.includes("\\") ? "\\" : "/"));

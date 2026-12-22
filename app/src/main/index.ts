@@ -1,10 +1,12 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, utilityProcess, type UtilityProcess, type MenuItemConstructorOptions } from "electron";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { findFiles, listDir } from "./files";
+import { declareFiles, liveKey, serveFiles } from "./kdfile";
 import { readText } from "./readText";
 import type { AgentStatus, Bounds, HostIn, HostOut, MenuCmd, Saved, SpawnOpts } from "../shared/ipc";
 
@@ -14,6 +16,7 @@ const mac = process.platform === "darwin";
 // One kitdeck per user: a second launch would wipe the first one's session status and fight over the saved state.
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
+declareFiles();
 app.on("second-instance", () => { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
 // Claude/Codex panes open in the window; closing or reloading asks first while there are any.
 let agentsOpen = 0;
@@ -186,12 +189,24 @@ function createWindow() {
     trafficLightPosition: { x: 14, y: 13 },
     ...(mac ? {} : { titleBarOverlay: overlay(theme) }),
     // Not throttled in the background, so an agent that starts waiting is noticed while the window is hidden.
-    webPreferences: { preload: join(__dirname, "../preload/index.js"), sandbox: false, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+    webPreferences: { preload: join(__dirname, "../preload/index.js"), sandbox: false, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,
+      plugins: true }, // the PDF viewer
   });
   // Links (window.open from the terminal) go to the default browser; the window itself never navigates away,
   // which also keeps a file dropped outside a terminal from replacing the app.
   win.webContents.setWindowOpenHandler(({ url }) => { openExternal(url); return { action: "deny" }; });
   win.webContents.on("will-navigate", (e, url) => { if (url !== win?.webContents.getURL()) { e.preventDefault(); openExternal(url); } });
+  // A web link in a previewed page opens in the browser too, never in its frame (index.html's frame-src lets the link get
+  // this far); frames inside that page are its own. A page with scripts allowed does not reach the browser: it could
+  // open it over and over without a click.
+  // Kept from the load itself, as a script may rewrite its page's address.
+  const scripted = new Set<string>();
+  win.webContents.on("did-frame-navigate", (_e, url, _code, _status, _main, pid, id) => { if (url.includes("live=")) scripted.add(pid + ":" + id); else scripted.delete(pid + ":" + id); });
+  win.webContents.on("will-frame-navigate", (e) => {
+    if (e.isMainFrame || e.frame?.parent?.parent || !/^(https?|mailto):/i.test(e.url)) return;
+    e.preventDefault();
+    if (e.frame && !scripted.has(e.frame.processId + ":" + e.frame.routingId)) openExternal(e.url);
+  });
   // The renderer blocks unload while Claude/Codex panes are open; this asks whether to close (or reload) anyway.
   win.webContents.on("will-prevent-unload", (e) => {
     const r = dialog.showMessageBoxSync(win!, {
@@ -265,6 +280,8 @@ ipcMain.handle("db:add", async (_e, c: DbAdd, password: string) => {
 });
 // Files the devkit panel previews (docs, run records, service logs): text only, capped, optionally the last lines.
 ipcMain.handle("fs:readText", (_e, path: string, tail?: number) => readText(path, tail));
+ipcMain.handle("fs:liveKey", (_e, path: string) => liveKey(path));
+ipcMain.handle("fs:mtime", (_e, path: string) => stat(path).then((s) => (s.isFile() ? s.mtimeMs : null), () => null));
 ipcMain.handle("fs:list", (_e, dir: string) => listDir(dir));
 ipcMain.handle("fs:find", (_e, root: string, query: string) => findFiles(root, query));
 ipcMain.on("guard:set", (_e, n: number) => { agentsOpen = n; });
@@ -298,5 +315,5 @@ ipcMain.handle("project:pick", async () => {
   return { path: r.filePaths[0], name: basename(r.filePaths[0]) };
 });
 
-app.whenReady().then(() => { if (!primary) return; menu(load().theme || "navy"); startHost(); createWindow(); });
+app.whenReady().then(() => { if (!primary) return; serveFiles(); menu(load().theme || "navy"); startHost(); createWindow(); });
 app.on("window-all-closed", () => { host?.postMessage({ type: "killAll" }); setTimeout(() => { host?.kill(); app.quit(); }, 200); });

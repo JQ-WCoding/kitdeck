@@ -23,7 +23,7 @@ export type Project = { path: string; name: string };
 export type FileEntry = { name: string; path: string; dir: boolean };
 export type FileList = { items: FileEntry[]; more: number; partial?: boolean };
 export type Bounds = { x: number; y: number; width: number; height: number };
-export type Saved = { projects: Project[]; sidebar: boolean; panel?: boolean; panelWidth?: number; sidebarWidth?: number; theme?: "navy" | "graphite"; fontSize?: number; bounds?: Bounds };
+export type Saved = { projects: Project[]; sidebar: boolean; panel?: boolean; panelWidth?: number; panelSplit?: number; sidebarWidth?: number; theme?: "navy" | "graphite"; fontSize?: number; bounds?: Bounds };
 export type LimitWindow = { used: number; resets_at?: number; window_mins?: number };
 export type Limits = {
   claude?: { updated_at?: number; windows?: Record<string, LimitWindow> } | null;

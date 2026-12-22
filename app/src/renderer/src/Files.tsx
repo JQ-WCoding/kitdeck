@@ -1,17 +1,18 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, ExternalLink, FileText, Folder, FolderOpen, Inbox, LoaderCircle } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleAlert, FileText, Folder, FolderOpen, Inbox, LoaderCircle } from "lucide-react";
 import type { FileEntry, FileList } from "../../shared/ipc";
 import { base } from "./model";
-import { Code, Doc } from "./preview";
+import { FileView, type OpenFile } from "./preview";
+import Split, { type SplitAt } from "./Split";
 
 // The panel's 파일 tab: the project's folders as a tree, each read when it is opened, over the selected file.
 // With a filter, the files anywhere in the project whose name or path has it.
 type Props = {
   root: string; filter: string; open: Record<string, boolean>; sel?: string;
-  onToggle: (dir: string) => void; onSelect: (file: string) => void;
+  onToggle: (dir: string) => void; onSelect: (file: string) => void; onOpen: OpenFile; split: SplitAt;
 };
 
-export default function Files({ root, filter, open, sel, onToggle, onSelect }: Props) {
+export default function Files({ root, filter, open, sel, onToggle, onSelect, onOpen, split }: Props) {
   const [lists, setLists] = useState<Record<string, FileList | null>>({});
   const [found, setFound] = useState<{ root: string; q: string; list: FileList } | null>(null);
   const q = filter.trim();
@@ -42,8 +43,9 @@ export default function Files({ root, filter, open, sel, onToggle, onSelect }: P
 
   const row = (e: FileEntry, depth: number, where?: string) => {
     const shown = e.dir && open[e.path], Icon = e.dir ? (shown ? FolderOpen : Folder) : FileText;
-    return <button key={e.path} type="button" className={"krow frow" + (e.path === sel ? " on" : "")} style={{ paddingLeft: 8 + depth * 14 }} data-tip={e.path}
-      aria-expanded={e.dir ? !!shown : undefined} onClick={() => (e.dir ? onToggle(e.path) : onSelect(e.path))}>
+    return <button key={e.path} type="button" className={"krow frow" + (e.path === sel ? " on" : "")} style={{ paddingLeft: 8 + depth * 14 }} data-tip={e.path + (e.dir ? "" : " · 더블클릭하면 탭으로 열기")}
+      aria-expanded={e.dir ? !!shown : undefined} onClick={() => (e.dir ? onToggle(e.path) : onSelect(e.path))}
+      onDoubleClick={e.dir ? undefined : () => onOpen(e.path, false)}>
       <span className="twist">{e.dir ? (shown ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />) : null}</span>
       <Icon className={e.dir ? "folder" : "muted"} aria-hidden />
       <span className="l1">{where == null ? e.name : base(e.name)}</span>
@@ -74,13 +76,11 @@ export default function Files({ root, filter, open, sel, onToggle, onSelect }: P
     </>;
   }
 
-  return <>
-    <div className="klist files">{list}</div>
-    <div className="kprev">{sel ? <div className="prev">
-      <h3>{base(sel).normalize("NFC")}</h3>
-      <div className="loc mono">{sel.normalize("NFC")}</div>
-      <div className="btns"><button className="btn" onClick={() => window.kd.openPath(sel)}><ExternalLink />기본 앱으로 열기</button></div>
-      {/\.(md|markdown)$/i.test(sel) ? <Doc path={sel} /> : <Code path={sel} />}
-    </div> : null}</div>
-  </>;
+  // The preview's place is kept while no file is picked: a list that shrank on the first click would move the row away
+  // from the second click of a double click.
+  return <Split {...split} list={<div className="files">{list}</div>}>{sel ? <div className="prev">
+    <h3>{base(sel).normalize("NFC")}</h3>
+    <div className="loc mono">{sel.normalize("NFC")}</div>
+    <FileView key={sel} path={sel} onOpen={onOpen} />
+  </div> : <div className="empty"><FileText aria-hidden />파일을 선택하면 여기에서 미리 봅니다</div>}</Split>;
 }

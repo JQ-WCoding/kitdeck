@@ -10,7 +10,7 @@ type Props = {
 
 export default function Sidebar({ mac, projects, panes, status, focused, browse, onOpen, onSelect, onBrowse, onAdd, onRemove, onDb }: Props) {
   const addTip = "프로젝트 추가 (" + (mac ? "⌘N" : "Ctrl+Shift+N") + ")";
-  const all = Object.values(panes);
+  const all = Object.values(panes).filter((p) => p.kind !== "file");
   // A session belongs to the deepest project folder it is in, so it stays put after a cd into a subfolder.
   const owner = (cwd: string) => projects.filter((p) => inside(cwd, p.path)).sort((a, b) => b.path.length - a.path.length)[0]?.path;
   const under = (p: string) => all.filter((x) => owner(x.cwd) === p);

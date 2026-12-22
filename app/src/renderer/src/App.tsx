@@ -4,14 +4,17 @@ import { AgentIcon, IconButton, StateIcon } from "./icons";
 import type { AgentStatus, Limits, MenuCmd, Project } from "../../shared/ipc";
 import Tooltip from "./Tooltip";
 import Terminal, { termAction } from "./Terminal";
+import FilePane from "./FilePane";
 import Sidebar from "./Sidebar";
 import StatusBar from "./StatusBar";
 import Panel from "./Panel";
 import Popup, { type PopupSpec } from "./Popup";
 import DbScreen from "./DbScreen";
 import Boundary from "./Boundary";
+import { HALF } from "./Split";
+import { follow } from "./drag";
 import { dropAt, graft, leaf, leaves, rects, remove, setRatio, split, type Node } from "./layout";
-import { KIND_LABEL, STARTUP, base, newId, type Kind, type Pane, type Tab } from "./model";
+import { KIND_LABEL, STARTUP, base, newId, paneName, type Kind, type Pane, type Tab } from "./model";
 import { cssVars, type ThemeName } from "./theme";
 import { settle } from "./turn";
 
@@ -24,6 +27,7 @@ export default function App() {
   const [sidebar, setSidebar] = useState(true);
   const [panel, setPanel] = useState(true);
   const [panelWidth, setPanelWidth] = useState(440);
+  const [panelSplit, setPanelSplit] = useState(HALF);
   const [sidebarWidth, setSidebarWidth] = useState(248);
   const [popup, setPopup] = useState<PopupSpec | null>(null);
   const [toasts, setToasts] = useState<{ id: string; text: string; level?: "ok" | "err" }[]>([]);
@@ -45,7 +49,7 @@ export default function App() {
 
   const tab = tabs.find((t) => t.id === active) || null;
   const focusedPane = tab ? shown[tab.focus] || null : null;
-  useEffect(() => setBrowse(null), [tab?.focus]);
+  useEffect(() => { if (focusedPane?.kind !== "file") setBrowse(null); }, [tab?.focus]);
   useEffect(() => {
     activeTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active, panel, sidebar, panelWidth, sidebarWidth]);
@@ -62,11 +66,11 @@ export default function App() {
     // Terminals are not restored across a reload, so any left in the pty host are orphans.
     window.kd.pty.killAll();
     Promise.all([window.kd.info(), window.kd.state.load()]).then(([i, s]) => {
-      setInfo(i); setProjects(s.projects); setSidebar(s.sidebar); setPanel(s.panel ?? true); setPanelWidth(s.panelWidth ?? 440); setSidebarWidth(s.sidebarWidth ?? 248); setTheme(s.theme ?? "navy"); setFontSize(s.fontSize ?? 13); loaded.current = true;
+      setInfo(i); setProjects(s.projects); setSidebar(s.sidebar); setPanel(s.panel ?? true); setPanelWidth(s.panelWidth ?? 440); setPanelSplit(s.panelSplit ?? HALF); setSidebarWidth(s.sidebarWidth ?? 248); setTheme(s.theme ?? "navy"); setFontSize(s.fontSize ?? 13); loaded.current = true;
       openTab(s.projects[0]?.path || i.home, "shell");
     });
   }, [openTab]);
-  useEffect(() => { if (loaded.current) window.kd.state.save({ projects, sidebar, panel, panelWidth, sidebarWidth, theme, fontSize }); }, [projects, sidebar, panel, panelWidth, sidebarWidth, theme, fontSize]);
+  useEffect(() => { if (loaded.current) window.kd.state.save({ projects, sidebar, panel, panelWidth, panelSplit, sidebarWidth, theme, fontSize }); }, [projects, sidebar, panel, panelWidth, panelSplit, sidebarWidth, theme, fontSize]);
   useEffect(() => { for (const [k, v] of Object.entries(cssVars(theme))) document.documentElement.style.setProperty(k, v); }, [theme]);
 
   const toast = useCallback((text: string, level?: "ok" | "err") => {
@@ -98,13 +102,13 @@ export default function App() {
     } else if (m.type === "down") {
       // The agents ended with the pty host; a terminal reopened after it is a plain shell.
       setRunning({});
-      setPanes((x) => Object.fromEntries(Object.entries(x).map(([id, p]) => [id, { ...p, kind: "shell" as const }])));
+      setPanes((x) => Object.fromEntries(Object.entries(x).map(([id, p]) => [id, p.kind === "file" ? p : { ...p, kind: "shell" as const }])));
     }
   }), []);
 
   // Whether closing this terminal would end an agent. A session's status file (devkit's hook) stands in where
   // the program was not seen.
-  const live = (id: string) => (running[id] ?? panes[id]?.kind ?? "shell") !== "shell" || (!running[id] && !!status[id]);
+  const live = (id: string) => !["shell", "file"].includes(running[id] ?? panes[id]?.kind ?? "shell") || (!running[id] && !!status[id]);
   // Closing or reloading the window asks first while Claude/Codex sessions are open (main shows the dialog).
   const agents = [...Object.keys(panes), ...(popup ? [popup.id] : [])].filter(live).length;
   useEffect(() => {
@@ -162,9 +166,21 @@ export default function App() {
     const t = tabs.find((x) => leaves(x.root).includes(paneId));
     if (!t) return;
     setActive(t.id);
-    setBrowse(null);
+    if (panes[paneId]?.kind !== "file") setBrowse(null);
     setTabs((ts) => ts.map((x) => x.id === t.id ? { ...x, focus: paneId } : x));
-  }, [tabs]);
+  }, [tabs, panes]);
+
+  // A file from the panel: the tab that already shows it, else a new tab next to this one or a split beside the focused pane.
+  const openFile = (file: string, cwd: string, beside: boolean, tail?: number) => {
+    const open = Object.values(panes).find((p) => p.file === file && p.tail === tail);
+    if (open) { focus(open.id); return; }
+    const p: Pane = { id: newId("p"), kind: "file", cwd, file, tail };
+    setPanes((x) => ({ ...x, [p.id]: p }));
+    if (beside && tab) { setTabs((ts) => ts.map((t) => t.id === tab.id ? { ...t, root: split(t.root, t.focus, "row", p.id), focus: p.id } : t)); return; }
+    const t: Tab = { id: newId("t"), root: leaf(p.id), focus: p.id };
+    setTabs((ts) => { const i = ts.findIndex((x) => x.id === active) + 1 || ts.length; return [...ts.slice(0, i), t, ...ts.slice(i)]; });
+    setActive(t.id);
+  };
 
   useEffect(() => window.kd.onCmd((c: MenuCmd) => {
     const i = tabs.findIndex((t) => t.id === active);
@@ -235,23 +251,13 @@ export default function App() {
     focus(p.id);
   };
   const dragSidebar = (e: React.MouseEvent) => {
-    e.preventDefault();
     const x0 = e.clientX, w0 = sidebarWidth;
-    const move = (ev: MouseEvent) => setSidebarWidth(Math.min(480, Math.max(180, w0 + (ev.clientX - x0))));
-    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); document.body.classList.remove("dragging"); };
-    document.body.classList.add("dragging");
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    follow(e, (ev) => setSidebarWidth(Math.min(480, Math.max(180, w0 + (ev.clientX - x0)))));
   };
 
   const dragPanel = (e: React.MouseEvent) => {
-    e.preventDefault();
     const x0 = e.clientX, w0 = panelWidth;
-    const move = (ev: MouseEvent) => setPanelWidth(Math.min(900, Math.max(320, w0 - (ev.clientX - x0))));
-    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); document.body.classList.remove("dragging"); };
-    document.body.classList.add("dragging");
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    follow(e, (ev) => setPanelWidth(Math.min(900, Math.max(320, w0 - (ev.clientX - x0)))));
   };
 
   // Dragging a tab onto the terminals puts its panes beside the pane under the pointer. The dragged tab is the active
@@ -306,17 +312,12 @@ export default function App() {
   };
 
   const drag = (path: string, dir: "row" | "col", parent: { x: number; y: number; w: number; h: number }) => (e: React.MouseEvent) => {
-    e.preventDefault();
     const box = work.current!.getBoundingClientRect();
     const tid = active;
-    const move = (ev: MouseEvent) => {
+    follow(e, (ev) => {
       const r = dir === "row" ? ((ev.clientX - box.left) / box.width - parent.x) / parent.w : ((ev.clientY - box.top) / box.height - parent.y) / parent.h;
       setTabs((ts) => ts.map((t) => t.id === tid ? { ...t, root: setRatio(t.root, path, r) } : t));
-    };
-    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); document.body.classList.remove("dragging"); };
-    document.body.classList.add("dragging");
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    }, dir === "row" ? "col" : "row");
   };
 
   if (!info) return null;
@@ -340,13 +341,13 @@ export default function App() {
           <div className="tabs">
             {tabs.map((t) => {
               const p = shown[t.focus];
-              const name = p ? base(p.cwd) : "탭";
+              const name = p ? paneName(p) : "탭";
               const ids = leaves(t.root);
               const st = ids.map((id) => status[id]).find((s) => s?.state === "waiting" || s?.state === "working");
               const closeTip = name + " 탭 닫기" + (ids.length > 1 ? " · 현재 분할 창만 닫기 (" + closeShortcut + ")" : " (" + closeShortcut + ")");
               return (
                 <div key={t.id} ref={t.id === active ? activeTab : null} className={"tab" + (t.id === active ? " on" : "")} onMouseDown={dragTab(t.id)}
-                  data-tip={p ? KIND_LABEL[p.kind] + " · " + p.cwd : name}>
+                  data-tip={p ? KIND_LABEL[p.kind] + " · " + (p.file ?? p.cwd) : name}>
                   {p && <AgentIcon kind={p.kind} />}
                   <span className="tab-title">{name}</span>
                   {st && <StateIcon state={st.state} since={st.since} />}
@@ -373,8 +374,9 @@ export default function App() {
             return (
               <div key={p.id} className={"pane" + (tab?.focus === p.id && Object.keys(layout.out).length > 1 ? " focused" : "")}
                 style={r ? { left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) } : { display: "none" }}>
-                <Terminal id={p.id} cwd={p.cwd} startup={STARTUP[p.kind]} theme={theme} fontSize={fontSize} visible={vis} focused={owner?.focus === p.id}
-                  onFocus={() => focus(p.id)} onExit={() => closePane(p.id)} />
+                {p.file ? <Boundary name="파일"><FilePane path={p.file} tail={p.tail} visible={vis} focused={owner?.focus === p.id} onFocus={() => focus(p.id)} /></Boundary>
+                  : <Terminal id={p.id} cwd={p.cwd} startup={STARTUP[p.kind]} theme={theme} fontSize={fontSize} visible={vis} focused={owner?.focus === p.id}
+                    onFocus={() => focus(p.id)} onExit={() => closePane(p.id)} />}
               </div>
             );
           })}
@@ -389,7 +391,7 @@ export default function App() {
       {panel ? <div className="panel-wrap" style={{ width: panelWidth }}>
         <div className="panel-drag" onMouseDown={dragPanel} onDoubleClick={() => setPanelWidth(440)} data-tip="드래그해서 패널 폭 조절 · 더블클릭하면 기본 폭" />
         <Boundary name="devkit 패널"><Panel cwd={focusedPane?.cwd ?? null} browse={browse} platform={info.platform} onPopup={runPopup} onTypeAgent={typeIntoAgent}
-          onOpenAgent={openTab} onToast={toast} onClose={() => setPanel(false)} /></Boundary>
+          onOpenAgent={openTab} onOpenFile={openFile} onToast={toast} onClose={() => setPanel(false)} split={{ ratio: panelSplit, onRatio: setPanelSplit }} /></Boundary>
       </div> : null}
       {dbOpen ? <DbScreen onClose={() => setDbOpen(false)} onToast={toast}
         onSetup={() => { setDbOpen(false); if (info.cli) runPopup("DB MCP 서버 설치", (info.platform === "win32" ? "& " : "") + JSON.stringify(info.cli) + " db setup", info.home); }} /> : null}
@@ -397,7 +399,7 @@ export default function App() {
       <div className="toasts" role="status">{toasts.map((t) => <div key={t.id} className={"toast " + (t.level || "")}>
         {t.level === "err" ? <CircleAlert aria-label="오류" /> : t.level === "ok" ? <CircleCheck aria-label="성공" /> : <Info aria-label="안내" />}{t.text}
       </div>)}</div>
-      {ghost ? <div className="tab-ghost" style={{ left: tabDrag!.x + 12, top: tabDrag!.y + 10 }}><AgentIcon kind={ghost.kind} /><span className="tab-title">{base(ghost.cwd)}</span></div> : null}
+      {ghost ? <div className="tab-ghost" style={{ left: tabDrag!.x + 12, top: tabDrag!.y + 10 }}><AgentIcon kind={ghost.kind} /><span className="tab-title">{paneName(ghost)}</span></div> : null}
       <Tooltip />
     </div>
   );

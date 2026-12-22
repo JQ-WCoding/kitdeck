@@ -10,7 +10,8 @@ import type { Item, Plugin, Snap } from "./devkit/model.js";
 import type { Project } from "../../shared/ipc";
 import Files from "./Files";
 import { inside } from "./model";
-import { Doc, Raw } from "./preview";
+import { FileView, type OpenFile } from "./preview";
+import Split, { type SplitAt } from "./Split";
 
 // The devkit panel: what devkit knows about the focused terminal's repo (`kitdeck --json`), ported from the
 // Herdr kitdeck mod. Setup and run-app actions run Claude Code in a popup terminal; skill commands are typed into
@@ -21,8 +22,10 @@ type Props = {
   onPopup: (label: string, command: string, cwd: string) => void;
   onTypeAgent: (root: string, cmd: { claude: string; codex?: string | null }) => void;
   onOpenAgent: (cwd: string, kind: "claude" | "codex") => void;
+  onOpenFile: (path: string, cwd: string, beside: boolean, tail?: number) => void;
   onToast: (text: string, level?: "ok" | "err") => void;
   onClose: () => void;
+  split: SplitAt;
 };
 const col = (c?: string) => (c ? "var(--" + c + ")" : undefined);
 const explanations: Record<string, string> = {
@@ -55,7 +58,7 @@ const tabIcons: Record<string, LucideIcon> = {
 // The app's own tab beside the ones it shares with the Herdr mod.
 const TABS = [...M.TABS, ["files", "파일", "files", "프로젝트의 폴더와 파일"]];
 
-export default function Panel({ cwd: paneCwd, browse, platform, onPopup, onTypeAgent, onOpenAgent, onToast, onClose }: Props) {
+export default function Panel({ cwd: paneCwd, browse, platform, onPopup, onTypeAgent, onOpenAgent, onOpenFile, onToast, onClose, split }: Props) {
   const cwd = browse?.path ?? paneCwd;
   const [snap, setSnap] = useState<Snap | null>(null);
   const [plugin, setPlugin] = useState<Plugin | undefined>(undefined);
@@ -120,6 +123,8 @@ export default function Panel({ cwd: paneCwd, browse, platform, onPopup, onTypeA
   };
   const archive = (ids: string[]) => cli(ids.flatMap((id) => ["--archive", id]), () => "보관함으로 옮김: " + ids.length, "보관 실패");
   const purge = () => cli(["--purge-archive"], (o) => "보관함 비움: " + o, "보관함 비우기 실패");
+  // A file tab keeps the folder this panel shows, so the panel stays as it is when the tab opens.
+  const openFile: OpenFile = (path, beside, tail) => { if (cwd) onOpenFile(path, cwd, beside, tail); };
   const act = (cmd: string) => onPopup(cmd, "claude '" + cmd + "'", root);
   const devkit = (need: "install" | "update") => {
     onPopup("devkit " + (need === "install" ? "설치" : "업데이트"), M.DEVKIT_CMD[need].join(platform === "win32" ? "; " : " && "), root);
@@ -254,10 +259,10 @@ export default function Panel({ cwd: paneCwd, browse, platform, onPopup, onTypeA
         {tab === "rules" ? <div className="dim small legend"><Pill label="항상" c="accent" /> 처음에 읽음 <Pill label="필요 시" c="ansi6" /> 링크를 따라 읽음 <Pill label="연결 없음" c="ansi3" /> 안 읽힐 수 있음</div> : null}
       </div>
       {tab === "files" ? (filesRoot ? <Files root={filesRoot} filter={filter} open={fold} sel={sel[filesRoot + "|files"]}
-        onToggle={(d) => setFold((f) => ({ ...f, [d]: !f[d] }))} onSelect={(f) => setSel((x) => ({ ...x, [filesRoot + "|files"]: f }))} /> : null) : <>
-      <div className="klist">{s ? (list.length ? list : <div className="empty"><Inbox aria-label={filter ? "검색 결과 없음" : "표시할 항목 없음"} />{filter ? "필터와 일치하는 항목이 없습니다" : "표시할 항목이 없습니다"}</div>) : <div className="empty"><LoaderCircle aria-label="목록을 불러오는 중" />불러오는 중…</div>}</div>
-      <div className="kprev">{target ? <Preview it={target} snap={s} root={root} plugin={plugin} arm={arm} armOr={armOr} archive={archive}
-        onTypeAgent={onTypeAgent} onOpenAgent={onOpenAgent} jumpDoc={(p) => { setSel((x) => ({ ...x, [root + "|rules"]: "d:" + p })); pick("rules"); }} /> : null}</div></>}
+        onToggle={(d) => setFold((f) => ({ ...f, [d]: !f[d] }))} onSelect={(f) => setSel((x) => ({ ...x, [filesRoot + "|files"]: f }))} onOpen={openFile} split={split} /> : null) :
+      <Split {...split} list={s ? (list.length ? list : <div className="empty"><Inbox aria-label={filter ? "검색 결과 없음" : "표시할 항목 없음"} />{filter ? "필터와 일치하는 항목이 없습니다" : "표시할 항목이 없습니다"}</div>) : <div className="empty"><LoaderCircle aria-label="목록을 불러오는 중" />불러오는 중…</div>}>
+        {target ? <Preview it={target} snap={s} root={root} plugin={plugin} arm={arm} armOr={armOr} archive={archive}
+          onTypeAgent={onTypeAgent} onOpenAgent={onOpenAgent} onOpenFile={openFile} jumpDoc={(p) => { setSel((x) => ({ ...x, [root + "|rules"]: "d:" + p })); pick("rules"); }} /> : null}</Split>}
     </aside>
   );
 }
@@ -269,9 +274,9 @@ function Lines({ a, b, tip }: { a: string; b?: string; tip?: string }) {
 type PrevProps = {
   it: Item; snap: Snap; root: string; plugin: Plugin | undefined;
   arm: string | null; armOr: (id: string, fn: () => void) => void; archive: (ids: string[]) => void;
-  onTypeAgent: Props["onTypeAgent"]; onOpenAgent: (cwd: string, kind: "claude" | "codex") => void; jumpDoc: (p: string) => void;
+  onTypeAgent: Props["onTypeAgent"]; onOpenAgent: (cwd: string, kind: "claude" | "codex") => void; onOpenFile: OpenFile; jumpDoc: (p: string) => void;
 };
-function Preview({ it, snap, root, plugin, arm, armOr, archive, onTypeAgent, onOpenAgent, jumpDoc }: PrevProps) {
+function Preview({ it, snap, root, plugin, arm, armOr, archive, onTypeAgent, onOpenAgent, onOpenFile, jumpDoc }: PrevProps) {
   const d = it.d;
   const Loc = ({ p }: { p: string }) => <div className="loc mono">{p}</div>;
   const fields: Record<string, string> = { branch: "브랜치", HEAD: "현재 커밋", mode: "실행 방식", port: "지금 실행 중인 포트", "지정 포트": ".devkit/runtime.json 에 적힌 포트 (worktree는 run-app이 정한 포트)", pid: "프로세스 ID", open: "접속 위치", commit: "실행한 커밋" };
@@ -289,7 +294,7 @@ function Preview({ it, snap, root, plugin, arm, armOr, archive, onTypeAgent, onO
         <div key={i} className="runrow"><span className="rk" data-tip={"실행 종류 · " + runKind(r.kind)}>{M.KIND[r.kind] || r.kind}</span><span className="rv"><Verdict v={r.verdict} /></span>
           <span className="rc dim small" data-tip={["브랜치 " + (r.branch || "미상"), "커밋 " + (r.commit || "미상"), M.when(r.finished_at)].filter(Boolean).join(" · ")}>{(r.branch || "") + " " + (r.commit || "")}<br />{M.when(r.finished_at)}</span>
           <span className="rs small">{r.by === "user" && <User aria-label="사용자가 실행한 기록" />}{(r.summary || "") + (r.known ? "" : " (devkit 기록 아님)")}</span></div>))}</div> : null}
-      {d.doc ? <><div className="dim small">{M.base(d.doc)}</div><Doc path={d.doc} /></> : null}
+      {d.doc ? <><div className="dim small">{M.base(d.doc)}</div><FileView key={d.doc} path={d.doc} onOpen={onOpenFile} /></> : null}
     </div>;
   }
   if (it.kind === "doc") {
@@ -302,7 +307,7 @@ function Preview({ it, snap, root, plugin, arm, armOr, archive, onTypeAgent, onO
       <div className="chips"><Chip tip={"문서 종류 · " + (M.GROUP[d.group] || d.group)} c={M.DOCCOLOR[d.group] || "dim"}>{M.GROUP[d.group] || d.group}</Chip>{!back.length && d.group !== "router" ? <Chip c="ansi3">연결하는 문서 없음</Chip> : null}</div>
       <Loc p={d.path} />
       {rel("여기를 연결한 문서", back)}{rel("@ 가져오기 (Claude Code가 함께 읽음)", byPath(d.imports || []))}{rel("링크 (필요할 때 따라 읽음)", byPath(d.links))}
-      <Doc path={d.path} />
+      <FileView key={d.path} path={d.path} onOpen={onOpenFile} />
     </div>;
   }
   if (it.kind === "wt") return <div className="prev">
@@ -314,7 +319,7 @@ function Preview({ it, snap, root, plugin, arm, armOr, archive, onTypeAgent, onO
     <h3>{d.instance}/{d.name}</h3><div className="chips"><Pill label={M.svcLine(d)[0]} c={M.svcLine(d)[1]} />{M.svcLine(d)[2] ? <Chip>{M.svcLine(d)[2]}</Chip> : null}</div>
     {d.external ? <div className="dim small">run-app이 아니라 터미널·IDE 등에서 직접 띄운 서버입니다. 로그는 띄운 곳에서 보고, 멈출 때도 그곳에서 멈춥니다.</div> : null}
     <Kv pairs={[["mode", d.mode], ["지정 포트", d.want], ["port", d.up ? d.port : null], ["pid", d.pid], ["open", d.open], ["commit", d.commit], ["시작", d.started_at]]} />
-    {d.log ? <><Loc p={d.log} /><Raw path={d.log} tail={300} /></> : null}
+    {d.log ? <><Loc p={d.log} /><FileView key={d.log} path={d.log} tail={300} onOpen={onOpenFile} /></> : null}
   </div>;
   if (it.kind === "skill") return <div className="prev">
     <h3 className="mono">{it.cmd}{it.codex ? <span className="dim" data-tip="Codex에서 부르는 표기"> · {it.codex}</span> : null}</h3>
@@ -322,7 +327,7 @@ function Preview({ it, snap, root, plugin, arm, armOr, archive, onTypeAgent, onO
     <div className="muted">{d.description || ""}</div>
     <div className="box row"><button className="btn primary" data-tip={it.codex ? "이 저장소의 Claude Code · Codex 세션에 스킬 명령 입력 (Enter 없이)" : "이 저장소의 Claude Code 세션에 스킬 명령 입력 (Enter 없이) — .claude/skills 스킬은 Codex가 읽지 않습니다"} onClick={() => onTypeAgent(root, { claude: it.cmd + " ", codex: it.codex ? it.codex + " " : null })}>세션에 입력</button>
       <div className="small">{d.hint ? <div className="mono">{it.cmd} {d.hint}</div> : null}<div className="dim">인자를 붙이고 Enter는 직접 누릅니다.</div></div></div>
-    {d.path ? <><Loc p={d.path} /><Doc path={d.path} /></> : null}
+    {d.path ? <><Loc p={d.path} /><FileView key={d.path} path={d.path} onOpen={onOpenFile} /></> : null}
   </div>;
   if (it.kind === "chk") {
     const c = M.CHECK[d.id] || [d.id, ""];
@@ -333,6 +338,6 @@ function Preview({ it, snap, root, plugin, arm, armOr, archive, onTypeAgent, onO
       <div className="box muted small">{(d.ok || !M.required(d) ? "" : "세팅하려면 → ") + c[1]}</div>
     </div>;
   }
-  if (it.kind === "run") return <div className="prev"><h3 data-tip={runKind(d.kind)}>{d.kind} <Verdict v={d.verdict} /></h3><Loc p={d.path} /><Raw path={d.path} /></div>;
+  if (it.kind === "run") return <div className="prev"><h3 data-tip={runKind(d.kind)}>{d.kind} <Verdict v={d.verdict} /></h3><Loc p={d.path} /><FileView key={d.path} path={d.path} onOpen={onOpenFile} /></div>;
   return null;
 }

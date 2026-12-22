@@ -23,6 +23,8 @@ const api = {
     run: (args: string[]) => ipcRenderer.invoke("cli:run", args) as Promise<{ code: number; stdout: string; stderr: string }>,
   },
   readText: (path: string, tail?: number) => ipcRenderer.invoke("fs:readText", path, tail) as Promise<string | null>,
+  liveKey: (path: string) => ipcRenderer.invoke("fs:liveKey", path) as Promise<string>,
+  mtime: (path: string) => ipcRenderer.invoke("fs:mtime", path) as Promise<number | null>,
   listDir: (dir: string) => ipcRenderer.invoke("fs:list", dir) as Promise<FileList | null>,
   findFiles: (root: string, query: string) => ipcRenderer.invoke("fs:find", root, query) as Promise<FileList>,
   // Window and OS: close guard, focus from a notification, dock badge, links and file paths from a terminal.

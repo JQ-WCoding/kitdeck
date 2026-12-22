@@ -1,4 +1,4 @@
-import { BellRing, CircleCheck, Clock, LoaderCircle, SquareTerminal, type LucideIcon } from "lucide-react";
+import { BellRing, CircleCheck, Clock, FileText, LoaderCircle, SquareTerminal, type LucideIcon } from "lucide-react";
 import claudeIcon from "@lobehub/icons-static-svg/icons/claude-color.svg";
 import codexIcon from "@lobehub/icons-static-svg/icons/codex-color.svg";
 import type { AgentStatus } from "../../shared/ipc";
@@ -8,8 +8,9 @@ export const agentIcons = {
   shell: SquareTerminal,
   claude: () => <img className="brand claude" src={claudeIcon} alt="" draggable={false} />,
   codex: () => <img className="brand codex" src={codexIcon} alt="" draggable={false} />,
+  file: FileText,
 };
-const agentLabels = { shell: "터미널", claude: "Claude Code 세션", codex: "Codex 세션" };
+const agentLabels = { shell: "터미널", claude: "Claude Code 세션", codex: "Codex 세션", file: "파일" };
 const stateIcons = { working: LoaderCircle, waiting: BellRing, idle: CircleCheck };
 
 type IconButtonProps = React.ComponentProps<"button"> & { icon: LucideIcon | typeof agentIcons[Kind]; tip: string };
