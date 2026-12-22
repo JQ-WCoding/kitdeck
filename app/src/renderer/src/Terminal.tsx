@@ -81,14 +81,15 @@ export default function Terminal({ id, cwd, startup, theme = "navy", fontSize = 
     if (startup) window.kd.pty.input(id, startup + "\r");
     // Keys xterm.js leaves out, sent the way macOS terminals do: Shift+Enter is a newline for Claude and Codex
     // (ESC CR, as Orca sends it); ⌘⌫ / ⌘← / ⌘→ are Ctrl+U / Ctrl+A / Ctrl+E; ⌥← / ⌥→ move by word (ESC b / ESC f).
+    // ⌥₩ is how a backtick is typed on a Korean keyboard, so it is not a Meta key like the other ⌥ keys.
     // Sent on the next tick: a key that ends a Korean composition fires compositionend first, and xterm.js sends the
     // composed syllable from a setTimeout(0), so sending now would put the newline before that last syllable.
     t.attachCustomKeyEventHandler((e) => {
       if (e.type !== "keydown" || e.isComposing) return true;
-      const keys = (e.metaKey ? "M" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + (e.shiftKey ? "S" : "") + "-" + e.key;
+      const keys = (e.metaKey ? "M" : "") + (e.ctrlKey ? "C" : "") + (e.altKey ? "A" : "") + (e.shiftKey ? "S" : "") + "-" + (e.code === "Backquote" ? e.code : e.key);
       const seq = ({
         "S-Enter": "\x1b\r",
-        ...(mac ? { "M-Backspace": "\x15", "M-ArrowLeft": "\x01", "M-ArrowRight": "\x05", "A-ArrowLeft": "\x1bb", "A-ArrowRight": "\x1bf" } : {}),
+        ...(mac ? { "M-Backspace": "\x15", "M-ArrowLeft": "\x01", "M-ArrowRight": "\x05", "A-ArrowLeft": "\x1bb", "A-ArrowRight": "\x1bf", "A-Backquote": "`" } : {}),
       } as Record<string, string>)[keys];
       if (!seq) return true;
       e.preventDefault();
