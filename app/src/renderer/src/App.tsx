@@ -37,12 +37,15 @@ export default function App() {
   const shown = useMemo(() => Object.fromEntries(Object.entries(panes).map(([id, p]) => [id, running[id] ? { ...p, kind: running[id] } : p])), [panes, running]);
   const [status, setStatus] = useState<Record<string, AgentStatus>>({});
   const [limits, setLimits] = useState<Limits | null | undefined>(undefined);
+  // The project picked in the sidebar to look at its files; the panel shows it until a terminal is focused again.
+  const [browse, setBrowse] = useState<Project | null>(null);
   const loaded = useRef(false);
   const work = useRef<HTMLDivElement>(null);
   const activeTab = useRef<HTMLDivElement>(null);
 
   const tab = tabs.find((t) => t.id === active) || null;
   const focusedPane = tab ? shown[tab.focus] || null : null;
+  useEffect(() => setBrowse(null), [tab?.focus]);
   useEffect(() => {
     activeTab.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active, panel, sidebar, panelWidth, sidebarWidth]);
@@ -159,6 +162,7 @@ export default function App() {
     const t = tabs.find((x) => leaves(x.root).includes(paneId));
     if (!t) return;
     setActive(t.id);
+    setBrowse(null);
     setTabs((ts) => ts.map((x) => x.id === t.id ? { ...x, focus: paneId } : x));
   }, [tabs]);
 
@@ -326,8 +330,9 @@ export default function App() {
 
   return (
     <div className={"app " + info.platform + (sidebar ? "" : " no-sidebar") + (panel ? "" : " no-panel")}>
-      {sidebar ? <div className="side-wrap" style={{ width: sidebarWidth }}><Boundary name="사이드바"><Sidebar mac={mac} projects={projects} panes={shown} status={status} focused={focusedPane?.id ?? null} onOpen={openTab} onSelect={focus} onAdd={addProject}
-        onRemove={(p) => setProjects((x) => x.filter((y) => y.path !== p.path))} onDb={() => setDbOpen(true)} /></Boundary>
+      {sidebar ? <div className="side-wrap" style={{ width: sidebarWidth }}><Boundary name="사이드바"><Sidebar mac={mac} projects={projects} panes={shown} status={status} focused={focusedPane?.id ?? null} browse={panel && browse ? browse.path : null} onOpen={openTab} onSelect={focus}
+        onBrowse={(p) => { setBrowse({ ...p }); setPanel(true); }} onAdd={addProject}
+        onRemove={(p) => { setProjects((x) => x.filter((y) => y.path !== p.path)); setBrowse((b) => (b?.path === p.path ? null : b)); }} onDb={() => setDbOpen(true)} /></Boundary>
         <div className="side-drag" onMouseDown={dragSidebar} onDoubleClick={() => setSidebarWidth(248)} data-tip="드래그해서 사이드바 폭 조절 · 더블클릭하면 기본 폭" /></div> : null}
       <section className="main">
         <header className="tabbar">
@@ -383,7 +388,7 @@ export default function App() {
       </section>
       {panel ? <div className="panel-wrap" style={{ width: panelWidth }}>
         <div className="panel-drag" onMouseDown={dragPanel} onDoubleClick={() => setPanelWidth(440)} data-tip="드래그해서 패널 폭 조절 · 더블클릭하면 기본 폭" />
-        <Boundary name="devkit 패널"><Panel cwd={focusedPane?.cwd ?? null} platform={info.platform} onPopup={runPopup} onTypeAgent={typeIntoAgent}
+        <Boundary name="devkit 패널"><Panel cwd={focusedPane?.cwd ?? null} browse={browse} platform={info.platform} onPopup={runPopup} onTypeAgent={typeIntoAgent}
           onOpenAgent={openTab} onToast={toast} onClose={() => setPanel(false)} /></Boundary>
       </div> : null}
       {dbOpen ? <DbScreen onClose={() => setDbOpen(false)} onToast={toast}

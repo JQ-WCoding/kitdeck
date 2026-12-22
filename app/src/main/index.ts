@@ -4,6 +4,7 @@ import { statSync } from "node:fs";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
+import { findFiles, listDir } from "./files";
 import { readText } from "./readText";
 import type { AgentStatus, Bounds, HostIn, HostOut, MenuCmd, Saved, SpawnOpts } from "../shared/ipc";
 
@@ -264,6 +265,8 @@ ipcMain.handle("db:add", async (_e, c: DbAdd, password: string) => {
 });
 // Files the devkit panel previews (docs, run records, service logs): text only, capped, optionally the last lines.
 ipcMain.handle("fs:readText", (_e, path: string, tail?: number) => readText(path, tail));
+ipcMain.handle("fs:list", (_e, dir: string) => listDir(dir));
+ipcMain.handle("fs:find", (_e, root: string, query: string) => findFiles(root, query));
 ipcMain.on("guard:set", (_e, n: number) => { agentsOpen = n; });
 // Closing a pane, tab or popup with a live agent in it.
 ipcMain.handle("confirm:close", async (_e, n: number) => {

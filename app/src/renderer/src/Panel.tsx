@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity, Archive, BookOpen, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleHelp,
-  CircleMinus, FileText, FolderGit2, GitBranch, Inbox, ListChecks, LoaderCircle, PanelRight, Pencil,
+  CircleMinus, FileText, FolderGit2, FolderTree, GitBranch, Inbox, ListChecks, LoaderCircle, PanelRight, Pencil,
   Play, Search, Server, Settings, Square, User, WandSparkles, type LucideIcon,
 } from "lucide-react";
 import { agentIcons, IconButton, Meter } from "./icons";
 import * as M from "./devkit/model.js";
 import type { Item, Plugin, Snap } from "./devkit/model.js";
-import Markdown from "./Markdown";
+import type { Project } from "../../shared/ipc";
+import Files from "./Files";
+import { inside } from "./model";
+import { Doc, Raw } from "./preview";
 
 // The devkit panel: what devkit knows about the focused terminal's repo (`kitdeck --json`), ported from the
 // Herdr kitdeck mod. Setup and run-app actions run Claude Code in a popup terminal; skill commands are typed into
 // the repo's Claude Code or Codex pane in that agent's notation.
 type Props = {
-  cwd: string | null; platform: string;
+  // browse: the project picked in the sidebar, shown on its files instead of the focused terminal's folder.
+  cwd: string | null; browse: Project | null; platform: string;
   onPopup: (label: string, command: string, cwd: string) => void;
   onTypeAgent: (root: string, cmd: { claude: string; codex?: string | null }) => void;
   onOpenAgent: (cwd: string, kind: "claude" | "codex") => void;
@@ -46,24 +50,33 @@ function overviewTip(it: Item) {
 }
 const tabIcons: Record<string, LucideIcon> = {
   activity: Activity, "book-open": BookOpen, "wand-sparkles": WandSparkles,
-  "list-checks": ListChecks, server: Server, settings: Settings,
+  "list-checks": ListChecks, server: Server, settings: Settings, files: FolderTree,
 };
+// The app's own tab beside the ones it shares with the Herdr mod.
+const TABS = [...M.TABS, ["files", "파일", "files", "프로젝트의 폴더와 파일"]];
 
-export default function Panel({ cwd, platform, onPopup, onTypeAgent, onOpenAgent, onToast, onClose }: Props) {
+export default function Panel({ cwd: paneCwd, browse, platform, onPopup, onTypeAgent, onOpenAgent, onToast, onClose }: Props) {
+  const cwd = browse?.path ?? paneCwd;
   const [snap, setSnap] = useState<Snap | null>(null);
   const [plugin, setPlugin] = useState<Plugin | undefined>(undefined);
   const [err, setErr] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
-  const [tab, setTab] = useState("overview");
+  const [repoTab, setTab] = useState("overview");
+  // The tab while browsing: files on each click in the sidebar. The repo's own tab stays as it was for its terminals.
+  const [browseTab, setBrowseTab] = useState("files");
+  const tab = browse ? browseTab : repoTab;
   const [filter, setFilter] = useState("");
   const [sel, setSel] = useState<Record<string, string>>({});
   const [fold, setFold] = useState<Record<string, boolean>>({});
   const [arm, setArm] = useState<string | null>(null);
   const tabFor = useRef<Record<string, string>>({});
   const loadedFor = useRef<string | null>(null);
+  const now = useRef(cwd);
+  now.current = cwd;
 
   const load = useCallback(async (dir: string) => {
     const r = await window.kd.cli.snapshot(dir);
+    if (now.current !== dir) return; // the panel moved on while this was read
     if (r.missing) { setMissing(true); return; }
     setMissing(false);
     if (!r.ok) { setErr(r.error || "kitdeck --json 실패"); return; }
@@ -76,6 +89,7 @@ export default function Panel({ cwd, platform, onPopup, onTypeAgent, onOpenAgent
       setTab(tabFor.current[root] || (M.setupGaps(r.data) ? "setup" : "overview"));
     }
   }, []);
+  useEffect(() => { if (browse) setBrowseTab("files"); }, [browse]);
   const loadPlugin = useCallback(() => window.kd.cli.plugin().then((p) => setPlugin(p as Plugin)), []);
 
   useEffect(() => { loadPlugin(); const t = setInterval(loadPlugin, 60000); return () => clearInterval(t); }, [loadPlugin]);
@@ -87,12 +101,14 @@ export default function Panel({ cwd, platform, onPopup, onTypeAgent, onOpenAgent
   }, [cwd, load]);
 
   const root: string = snap?.repo.root || cwd || "";
+  // Files are those of the terminal's own checkout (repo.root is the main one, also from a worktree).
+  const filesRoot = browse?.path ?? (snap && cwd && inside(cwd, snap.repo.checkout) ? snap.repo.checkout : cwd);
   const its = useMemo(() => snap ? M.items(snap, plugin, tab, { fold, filter }) : [], [snap, plugin, tab, fold, filter]);
   const selKey = sel[root + "|" + tab];
   const cur: Item | undefined = its.find((i) => i.key === selKey && !i.hidden) || its.find((i) => !i.hidden);
   const target: Item | undefined = cur && cur.kind === "ov" ? cur.target : cur;
 
-  const pick = (t: string) => { setTab(t); tabFor.current[root] = t; };
+  const pick = (t: string) => { if (browse) { setBrowseTab(t); return; } setTab(t); tabFor.current[root] = t; };
   const armOr = (id: string, fn: () => void) => {
     if (arm !== id) { setArm(id); setTimeout(() => setArm((a) => (a === id ? null : a)), 4000); return; }
     setArm(null); fn();
@@ -201,7 +217,7 @@ export default function Panel({ cwd, platform, onPopup, onTypeAgent, onOpenAgent
       ) : null}
       {err ? <div className="pad bad small">{err}</div> : null}
       <div className="ktabs">
-        {M.TABS.map(([id, label, icon, tip]) => {
+        {TABS.map(([id, label, icon, tip]) => {
           const Icon = tabIcons[icon];
           const count = counts[id];
           const unit = id === "setup" ? " 완료" : id === "run" ? "개 실행 중" : id === "overview" ? "건 확인 필요" : id === "tasks" ? "건" : "개";
@@ -214,7 +230,7 @@ export default function Panel({ cwd, platform, onPopup, onTypeAgent, onOpenAgent
         })}
       </div>
       <div className="ktools">
-        <label className="filter"><Search aria-label="목록 필터" /><input className="kfilter" aria-label="목록 필터" placeholder="필터" value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
+        <label className="filter"><Search aria-label="목록 필터" /><input className="kfilter" aria-label="목록 필터" placeholder={tab === "files" ? "파일 이름으로 찾기" : "필터"} value={filter} onChange={(e) => setFilter(e.target.value)} /></label>
         {s && tab === "tasks" ? (() => {
           const old = s.tasks.filter(M.isOld);
           return <>
@@ -237,9 +253,11 @@ export default function Panel({ cwd, platform, onPopup, onTypeAgent, onOpenAgent
         })() : null}
         {tab === "rules" ? <div className="dim small legend"><Pill label="항상" c="accent" /> 처음에 읽음 <Pill label="필요 시" c="ansi6" /> 링크를 따라 읽음 <Pill label="연결 없음" c="ansi3" /> 안 읽힐 수 있음</div> : null}
       </div>
+      {tab === "files" ? (filesRoot ? <Files root={filesRoot} filter={filter} open={fold} sel={sel[filesRoot + "|files"]}
+        onToggle={(d) => setFold((f) => ({ ...f, [d]: !f[d] }))} onSelect={(f) => setSel((x) => ({ ...x, [filesRoot + "|files"]: f }))} /> : null) : <>
       <div className="klist">{s ? (list.length ? list : <div className="empty"><Inbox aria-label={filter ? "검색 결과 없음" : "표시할 항목 없음"} />{filter ? "필터와 일치하는 항목이 없습니다" : "표시할 항목이 없습니다"}</div>) : <div className="empty"><LoaderCircle aria-label="목록을 불러오는 중" />불러오는 중…</div>}</div>
       <div className="kprev">{target ? <Preview it={target} snap={s} root={root} plugin={plugin} arm={arm} armOr={armOr} archive={archive}
-        onTypeAgent={onTypeAgent} onOpenAgent={onOpenAgent} jumpDoc={(p) => { setSel((x) => ({ ...x, [root + "|rules"]: "d:" + p })); pick("rules"); }} /> : null}</div>
+        onTypeAgent={onTypeAgent} onOpenAgent={onOpenAgent} jumpDoc={(p) => { setSel((x) => ({ ...x, [root + "|rules"]: "d:" + p })); pick("rules"); }} /> : null}</div></>}
     </aside>
   );
 }
@@ -247,24 +265,6 @@ export default function Panel({ cwd, platform, onPopup, onTypeAgent, onOpenAgent
 function Lines({ a, b, tip }: { a: string; b?: string; tip?: string }) {
   return <span className="lines" data-tip={tip}><span className="l1">{a}</span>{b ? <span className="l2">{b}</span> : null}</span>;
 }
-
-// The previewed file, read again every 3 s: agents edit these docs and servers append to these logs while they are open.
-function useText(path: string, tail?: number) {
-  const [cur, setCur] = useState<{ path: string; text: string } | null>(null);
-  useEffect(() => {
-    let on = true;
-    const read = () => window.kd.readText(path, tail).then((t) => {
-      const text = t ?? "(읽을 수 없음)";
-      if (on) setCur((c) => (c && c.path === path && c.text === text ? c : { path, text }));
-    });
-    read();
-    const i = setInterval(() => { if (!document.hidden) read(); }, 3000);
-    return () => { on = false; clearInterval(i); };
-  }, [path, tail]);
-  return cur?.path === path ? cur.text : null;
-}
-const Doc = ({ path }: { path: string }) => <Markdown text={useText(path)} />;
-const Raw = ({ path, tail }: { path: string; tail?: number }) => <pre className="mono box">{useText(path, tail) ?? "…"}</pre>;
 
 type PrevProps = {
   it: Item; snap: Snap; root: string; plugin: Plugin | undefined;

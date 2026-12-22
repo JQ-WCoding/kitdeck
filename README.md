@@ -13,6 +13,7 @@ A [Herdr](https://herdr.dev) layout and mods for repos that use the [devkit](htt
 - **Sidebar**: your project folders, and under each its sessions with what each agent is doing (working, needs you, idle) and the devkit skill it runs. Start **Claude** or **Codex** in a project from its row.
 - **Terminals**: tabs and split panes (xterm.js on node-pty). Korean and other IME input compose normally.
 - **devkit panel** (right): the same tabs as the Herdr panel; a skill's **세션에 입력** pastes it into the repo's Claude Code or Codex session without Enter, as `/devkit:<name>` or `$devkit:<name>`.
+- **파일** (a tab of that panel): the project's folders and files, read-only, with a preview and a search by file name. It follows the focused terminal; click a project's name in the sidebar to read that project's files without a terminal there.
 - **Status bar**: the focused session's activity and the Claude and Codex plan limits.
 - **DB 연결**: add, test and remove the Oracle/PostgreSQL connections of `kitdeck db` (below) with a form; the password goes to the OS keychain.
 

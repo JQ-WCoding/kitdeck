@@ -1,18 +1,17 @@
 import type { AgentStatus, Project } from "../../shared/ipc";
 import { Database, Folder, FolderPlus, Plus, X } from "lucide-react";
 import { AgentIcon, agentIcons, Elapsed, IconButton, StateIcon } from "./icons";
-import { KIND_LABEL, base, type Kind, type Pane } from "./model";
+import { KIND_LABEL, base, inside, type Kind, type Pane } from "./model";
 
 type Props = {
-  mac: boolean; projects: Project[]; panes: Record<string, Pane>; status: Record<string, AgentStatus>; focused: string | null;
-  onOpen: (cwd: string, kind: Kind) => void; onSelect: (paneId: string) => void; onAdd: () => void; onRemove: (p: Project) => void; onDb: () => void;
+  mac: boolean; projects: Project[]; panes: Record<string, Pane>; status: Record<string, AgentStatus>; focused: string | null; browse: string | null;
+  onOpen: (cwd: string, kind: Kind) => void; onSelect: (paneId: string) => void; onBrowse: (p: Project) => void; onAdd: () => void; onRemove: (p: Project) => void; onDb: () => void;
 };
 
-export default function Sidebar({ mac, projects, panes, status, focused, onOpen, onSelect, onAdd, onRemove, onDb }: Props) {
+export default function Sidebar({ mac, projects, panes, status, focused, browse, onOpen, onSelect, onBrowse, onAdd, onRemove, onDb }: Props) {
   const addTip = "프로젝트 추가 (" + (mac ? "⌘N" : "Ctrl+Shift+N") + ")";
   const all = Object.values(panes);
   // A session belongs to the deepest project folder it is in, so it stays put after a cd into a subfolder.
-  const inside = (cwd: string, p: string) => cwd === p || cwd.startsWith(p.endsWith("/") || p.endsWith("\\") ? p : p + (p.includes("\\") ? "\\" : "/"));
   const owner = (cwd: string) => projects.filter((p) => inside(cwd, p.path)).sort((a, b) => b.path.length - a.path.length)[0]?.path;
   const under = (p: string) => all.filter((x) => owner(x.cwd) === p);
   const loose = all.filter((x) => !owner(x.cwd));
@@ -37,9 +36,11 @@ export default function Sidebar({ mac, projects, panes, status, focused, onOpen,
         {projects.length === 0 ? <div className="empty"><FolderPlus data-tip={addTip} /><button className="btn" data-tip={addTip} onClick={onAdd}>프로젝트 폴더 추가</button></div> : null}
         {projects.map((p) => (
           <div key={p.path} className="project">
-            <div className="proj-row" data-tip={"프로젝트 폴더 · " + p.path}>
-              <Folder />
-              <span className="proj-name">{p.name}</span>
+            <div className={"proj-row" + (p.path === browse ? " on" : "")}>
+              <button type="button" className="proj-open" onClick={() => onBrowse(p)} data-tip={"파일 보기 · " + p.path}>
+                <Folder aria-hidden />
+                <span className="proj-name">{p.name}</span>
+              </button>
               <span className="proj-acts">
                 <IconButton icon={agentIcons.claude} onClick={() => onOpen(p.path, "claude")} tip="이 프로젝트에서 Claude Code 시작" />
                 <IconButton icon={agentIcons.codex} onClick={() => onOpen(p.path, "codex")} tip="이 프로젝트에서 Codex 시작" />

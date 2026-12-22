@@ -16,6 +16,9 @@ let n = 0;
 export const newId = (p: string) => p + Date.now().toString(36) + (n++).toString(36);
 export const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
 
+// Whether a folder is this one or under it.
+export const inside = (dir: string, top: string) => dir === top || dir.startsWith(/[\\/]$/.test(top) ? top : top + (top.includes("\\") ? "\\" : "/"));
+
 export function ago(s?: number) {
   if (!s) return "";
   const d = Math.max(0, Math.floor(Date.now() / 1000) - s);

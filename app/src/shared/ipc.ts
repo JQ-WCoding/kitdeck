@@ -19,6 +19,9 @@ export type HostOut =
 // What devkit's kitdeck_status hook writes for a session (devkit hooks/kitdeck_status.py).
 export type AgentStatus = { state: "working" | "waiting" | "idle"; skill?: string | null; agent?: string | null; since?: number; updated?: number; cwd?: string };
 export type Project = { path: string; name: string };
+// A folder's entries or a name search's hits; `more` counts those left out, `partial` says the search stopped early.
+export type FileEntry = { name: string; path: string; dir: boolean };
+export type FileList = { items: FileEntry[]; more: number; partial?: boolean };
 export type Bounds = { x: number; y: number; width: number; height: number };
 export type Saved = { projects: Project[]; sidebar: boolean; panel?: boolean; panelWidth?: number; sidebarWidth?: number; theme?: "navy" | "graphite"; fontSize?: number; bounds?: Bounds };
 export type LimitWindow = { used: number; resets_at?: number; window_mins?: number };
