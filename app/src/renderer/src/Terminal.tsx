@@ -8,6 +8,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { IconButton } from "./icons";
 import { xtermTheme, type ThemeName } from "./theme";
+import { forget, titled, typed } from "./turn";
 
 // One terminal bound to one pty session. Korean and other IME input go through Chromium's
 // composition events, which xterm.js handles (the WebKit view of the old Tauri app sent none).
@@ -134,8 +135,9 @@ export default function Terminal({ id, cwd, startup, theme = "navy", fontSize = 
       else if (d.action === "find") { setFind((q) => q ?? t.getSelection() ?? ""); setTimeout(() => findInput.current?.select(), 0); }
     };
     window.addEventListener("kd-term", onAction);
+    const d0 = t.onTitleChange((title) => titled(id, title));
     const d1 = t.onData((d) => {
-      if (!down) { window.kd.pty.input(id, d); return; }
+      if (!down) { typed(id, d); window.kd.pty.input(id, d); return; }
       if (d !== "\r") return;
       down = false;
       t.reset(); // the dead program may have left the alternate screen or mouse mode on
@@ -144,7 +146,7 @@ export default function Terminal({ id, cwd, startup, theme = "navy", fontSize = 
     const d2 = t.onResize(({ cols, rows }) => window.kd.pty.resize(id, cols, rows));
     const ro = new ResizeObserver(() => { if (box.current?.offsetWidth) { try { f.fit(); } catch { /* hidden */ } } });
     ro.observe(box.current!);
-    return () => { ro.disconnect(); d1.dispose(); d2.dispose(); linkDispose.dispose(); off(); window.removeEventListener("kd-term", onAction); t.dispose(); };
+    return () => { ro.disconnect(); d0.dispose(); forget(id); d1.dispose(); d2.dispose(); linkDispose.dispose(); off(); window.removeEventListener("kd-term", onAction); t.dispose(); };
   }, [id]);
 
   useEffect(() => { if (term.current) term.current.options.theme = xtermTheme(theme); }, [theme]);

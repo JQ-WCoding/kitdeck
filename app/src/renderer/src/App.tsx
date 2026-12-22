@@ -13,6 +13,7 @@ import Boundary from "./Boundary";
 import { dropAt, graft, leaf, leaves, rects, remove, setRatio, split, type Node } from "./layout";
 import { KIND_LABEL, STARTUP, base, newId, type Kind, type Pane, type Tab } from "./model";
 import { cssVars, type ThemeName } from "./theme";
+import { settle } from "./turn";
 
 export default function App() {
   const [info, setInfo] = useState<{ platform: string; home: string; cli: string | null } | null>(null);
@@ -77,7 +78,7 @@ export default function App() {
 
   useEffect(() => {
     // Read even while the window is hidden: a session that starts waiting raises a notification.
-    const tick = () => window.kd.status().then(setStatus);
+    const tick = () => window.kd.status().then((all) => setStatus(Object.fromEntries(Object.entries(all).map(([id, s]) => [id, settle(id, s)]))));
     const lim = () => window.kd.limits().then(setLimits);
     tick(); lim();
     const a = setInterval(tick, 1000), b = setInterval(lim, 120000);
