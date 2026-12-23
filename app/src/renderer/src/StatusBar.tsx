@@ -27,6 +27,9 @@ export default function StatusBar({ pane, status, limits }: { pane: Pane | null;
   const waitingTip = "입력을 기다리는 다른 세션 " + waiting + "개";
   const cw = limits?.claude?.windows || {};
   const claude = [["five_hour", "5H"], ["seven_day", "7D"]].filter(([k]) => cw[k]);
+  // Every cached window has reset (or none was cached yet): say so instead of dropping Claude from the bar.
+  const noClaude = limits?.claude ? "Claude 한도가 초기화됐습니다 · Claude를 한 번 사용하면 새 값이 표시됩니다"
+    : "Claude 한도를 아직 받지 못했습니다 · Claude Code의 statusLine이 kitdeck --statusline 이면 Claude를 한 번 사용한 뒤 표시됩니다";
   return (
     <footer className="statusbar">
       <span className="left">
@@ -44,6 +47,8 @@ export default function StatusBar({ pane, status, limits }: { pane: Pane | null;
             <agentIcons.claude />Claude
           </span>
           {claude.map(([k, lb]) => <Lim key={k} provider="Claude" label={lb} w={cw[k]} />)}
+        </span> : limits ? <span className="group" data-tip={noClaude}>
+          <span className="provider"><agentIcons.claude />Claude</span>–
         </span> : null}
         {limits?.codex?.limits?.length ? (
           <span className="group">

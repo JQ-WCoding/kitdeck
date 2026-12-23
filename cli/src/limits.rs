@@ -165,7 +165,11 @@ pub fn statusline() {
     let v: Value = serde_json::from_str(&input).unwrap_or(Value::Null);
     let at = now();
     if let (Some(rl), Some(path)) = (v.get("rate_limits"), cache_path()) {
-        if rl.is_object() {
+        // A session idle since before a reset has no live window left; it must not wipe what a newer session cached.
+        if claude_windows(rl, at)
+            .as_object()
+            .is_some_and(|w| !w.is_empty())
+        {
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }

@@ -17,6 +17,11 @@ const api = {
   },
   status: () => ipcRenderer.invoke("status:read") as Promise<Record<string, AgentStatus>>,
   limits: () => ipcRenderer.invoke("cli:limits") as Promise<Limits | null>,
+  onLimits: (fn: () => void) => {
+    const h = () => fn();
+    ipcRenderer.on("limits", h);
+    return () => { ipcRenderer.removeListener("limits", h); };
+  },
   cli: {
     snapshot: (cwd: string) => ipcRenderer.invoke("cli:snapshot", cwd) as Promise<{ ok: boolean; missing?: boolean; error?: string; data?: unknown }>,
     plugin: () => ipcRenderer.invoke("cli:plugin") as Promise<unknown>,

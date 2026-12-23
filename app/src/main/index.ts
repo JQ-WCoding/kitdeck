@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, utilityProcess, type UtilityProcess, type MenuItemConstructorOptions } from "electron";
 import { execFile } from "node:child_process";
-import { statSync } from "node:fs";
+import { statSync, watchFile } from "node:fs";
 import { stat } from "node:fs/promises";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
@@ -98,6 +98,18 @@ function cliJson(args: string[]): Promise<unknown> {
     if (err) return res(null);
     try { res(JSON.parse(out)); } catch { res(null); }
   }));
+}
+
+// Claude's limits change when a session's status line caches them (kitdeck --statusline): the window reads them again then,
+// not at its next 2-minute read. Only a changed limit counts: the file is rewritten often, and a read also asks Codex.
+function watchLimits() {
+  const p = join(homedir(), ".local", "state", "kitdeck", "limits", "claude.json");
+  const read = () => { try { return JSON.stringify(JSON.parse(readFileSync(p, "utf8")).rate_limits); } catch { return ""; } };
+  let last = read();
+  watchFile(p, { interval: 2000 }, () => {
+    const now = read();
+    if (now && now !== last) { last = now; win?.webContents.send("limits"); }
+  });
 }
 
 // macOS uses ⌘ keys. On Windows and Linux plain Ctrl+C/D/W/B/T belong to the shell inside the terminal,
@@ -315,5 +327,5 @@ ipcMain.handle("project:pick", async () => {
   return { path: r.filePaths[0], name: basename(r.filePaths[0]) };
 });
 
-app.whenReady().then(() => { if (!primary) return; serveFiles(); menu(load().theme || "navy"); startHost(); createWindow(); });
+app.whenReady().then(() => { if (!primary) return; serveFiles(); menu(load().theme || "navy"); startHost(); createWindow(); watchLimits(); });
 app.on("window-all-closed", () => { host?.postMessage({ type: "killAll" }); setTimeout(() => { host?.kill(); app.quit(); }, 200); });

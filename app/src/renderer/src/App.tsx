@@ -88,8 +88,8 @@ export default function App() {
     const tick = () => window.kd.status().then((all) => setStatus(Object.fromEntries(Object.entries(all).map(([id, s]) => [id, settle(id, s)]))));
     const lim = () => window.kd.limits().then(setLimits);
     tick(); lim();
-    const a = setInterval(tick, 1000), b = setInterval(lim, 120000);
-    return () => { clearInterval(a); clearInterval(b); };
+    const a = setInterval(tick, 1000), b = setInterval(lim, 120000), off = window.kd.onLimits(lim);
+    return () => { clearInterval(a); clearInterval(b); off(); };
   }, []);
 
   // The shell's folder as the pty host sees it (after a cd), so tabs, the sidebar and the panel follow it.
