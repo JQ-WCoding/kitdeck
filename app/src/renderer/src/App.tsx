@@ -170,10 +170,11 @@ export default function App() {
     setTabs((ts) => ts.map((x) => x.id === t.id ? { ...x, focus: paneId } : x));
   }, [tabs, panes]);
 
-  // A file from the panel: the tab that already shows it, else a new tab next to this one or a split beside the focused pane.
-  const openFile = (file: string, cwd: string, beside: boolean, tail?: number) => {
+  // A file from the panel or a link in a document: the tab that already shows it, else a new tab next to this one or a split beside the focused pane.
+  const openFile = async (file: string, cwd: string, beside: boolean, tail?: number) => {
     const open = Object.values(panes).find((p) => p.file === file && p.tail === tail);
     if (open) { focus(open.id); return; }
+    if ((await window.kd.mtime(file)) == null) { toast("파일이 없거나 열 수 없습니다: " + file.normalize("NFC"), "err"); return; }
     const p: Pane = { id: newId("p"), kind: "file", cwd, file, tail };
     setPanes((x) => ({ ...x, [p.id]: p }));
     if (beside && tab) { setTabs((ts) => ts.map((t) => t.id === tab.id ? { ...t, root: split(t.root, t.focus, "row", p.id), focus: p.id } : t)); return; }
@@ -374,7 +375,7 @@ export default function App() {
             return (
               <div key={p.id} className={"pane" + (tab?.focus === p.id && Object.keys(layout.out).length > 1 ? " focused" : "")}
                 style={r ? { left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) } : { display: "none" }}>
-                {p.file ? <Boundary name="파일"><FilePane path={p.file} tail={p.tail} visible={vis} focused={owner?.focus === p.id} onFocus={() => focus(p.id)} /></Boundary>
+                {p.file ? <Boundary name="파일"><FilePane path={p.file} tail={p.tail} visible={vis} focused={owner?.focus === p.id} onFocus={() => focus(p.id)} onLink={(f) => openFile(f, p.cwd, false)} /></Boundary>
                   : <Terminal id={p.id} cwd={p.cwd} startup={STARTUP[p.kind]} theme={theme} fontSize={fontSize} visible={vis} focused={owner?.focus === p.id}
                     onFocus={() => focus(p.id)} onExit={() => closePane(p.id)} />}
               </div>

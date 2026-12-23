@@ -21,6 +21,13 @@ export const base = (p: string) => p.split(/[\\/]/).filter(Boolean).pop() || p;
 export const paneName = (p: Pane) => base(p.file ?? p.cwd).normalize("NFC");
 // Where a preview loads a file from (main/kdfile.ts).
 export const fileUrl = (p: string) => "kdfile://f" + (p.startsWith("/") ? p : (p.startsWith("\\\\") ? "" : "/") + p.replace(/\\/g, "/")).split("/").map(encodeURIComponent).join("/");
+// The file a link written in the document `doc` leads to, or null when it leads out of the disk (a web address).
+export function linkedFile(doc: string, href: string): string | null {
+  const url = new URL(href, fileUrl(doc));
+  if (url.protocol !== "kdfile:" || url.host !== "f") return null;
+  const p = decodeURIComponent(url.pathname);
+  return doc.includes("\\") ? p.replace(/^\/(?=[A-Za-z]:)/, "").replace(/\//g, "\\") : p;
+}
 
 // Whether a folder is this one or under it.
 export const inside = (dir: string, top: string) => dir === top || dir.startsWith(/[\\/]$/.test(top) ? top : top + (top.includes("\\") ? "\\" : "/"));

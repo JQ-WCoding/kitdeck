@@ -24,7 +24,7 @@ function useLive<T>(path: string, get: () => Promise<T>, tail?: number): T | und
 }
 const useText = (path: string, tail?: number) => useLive(path, () => window.kd.readText(path, tail).then((t) => t ?? "(읽을 수 없음)"), tail) ?? null;
 
-const Doc = ({ path }: { path: string }) => <Markdown text={useText(path)} path={path} />;
+const Doc = ({ path, onLink }: { path: string; onLink?: (file: string) => void }) => <Markdown text={useText(path)} path={path} onLink={onLink} />;
 const Log = ({ path, tail }: { path: string; tail: number }) => <pre className="mono box">{useText(path, tail) ?? "…"}</pre>;
 // Source text with line numbers and, for a known language, colours; long lines scroll sideways.
 function Code({ path }: { path: string }) {
@@ -86,8 +86,8 @@ const KINDS: [RegExp, "md" | "html" | "pdf" | "image" | "svg" | "table"][] = [
 export type OpenFile = (path: string, beside: boolean, tail?: number) => void;
 
 // A file in its own format, with its source one click away. With tail, the last lines of a log.
-// Render it with key={path}: allowing scripts holds for one file only.
-export function FileView({ path, tail, onOpen }: { path: string; tail?: number; onOpen?: OpenFile }) {
+// Render it with key={path}: allowing scripts holds for one file only. onLink: a file linked from a document; a new tab unless given.
+export function FileView({ path, tail, onOpen, onLink = onOpen && ((file) => onOpen(file, false)) }: { path: string; tail?: number; onOpen?: OpenFile; onLink?: (file: string) => void }) {
   const [source, setSource] = useState(false);
   const [live, setLive] = useState<string | null>(null); // the key that lets the page's scripts run (main/kdfile.ts)
   const kind = tail ? undefined : KINDS.find(([re]) => re.test(path))?.[1];
@@ -107,7 +107,7 @@ export function FileView({ path, tail, onOpen }: { path: string; tail?: number; 
       <button type="button" className="btn" data-tip="기본 앱으로 열기" onClick={() => window.kd.openPath(path)}><ExternalLink />기본 앱</button>
     </div>
     {tail ? <Log path={path} tail={tail} /> : !kind || (source && both) ? <Code path={path} />
-      : kind === "md" ? <Doc path={path} /> : kind === "table" ? <Table path={path} />
+      : kind === "md" ? <Doc path={path} onLink={onLink} /> : kind === "table" ? <Table path={path} />
       : <Drawn path={path} kind={kind === "svg" ? "image" : kind} live={live} />}
   </>;
 }
