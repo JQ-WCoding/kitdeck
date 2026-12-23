@@ -178,7 +178,7 @@ function menu(theme: string) {
 }
 
 // Window chrome colours per theme (the Windows/Linux window-control strip and the first paint).
-const CHROME = { navy: { color: "#16202f", symbolColor: "#aab7c4" }, graphite: { color: "#18191b", symbolColor: "#b0b4ba" } };
+const CHROME = { navy: { color: "#111824", symbolColor: "#a3b0c2" }, graphite: { color: "#18191b", symbolColor: "#a9adb4" } };
 const overlay = (t?: string) => ({ ...CHROME[t === "graphite" ? "graphite" : "navy"], height: 38 });
 
 // A saved window position is used only while it still lands on a connected display.

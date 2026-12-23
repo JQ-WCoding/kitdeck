@@ -1,16 +1,16 @@
-// kitdeck-navy and kitdeck-graphite, the same colours as herdr/themes/*.json.
+// kitdeck-navy and kitdeck-graphite: the terminal colours of herdr/themes/*.json on calmer surfaces (deeper, with fainter lines).
 export type ThemeName = "navy" | "graphite";
 type Theme = { background: string; foreground: string; selection: string; cursor: string; ansi: string[]; ui: Record<string, string> };
 export const THEMES: Record<ThemeName, Theme> = {
   navy: {
-    background: "#1a2638", foreground: "#e6ebf2", selection: "#3a5a80", cursor: "#8fb8e8",
+    background: "#18212f", foreground: "#e8edf4", selection: "#3a5a80", cursor: "#8fb8e8",
     ansi: ["#2e4156", "#f0838c", "#6fd39a", "#e8c46a", "#7fb2ff", "#c4a2f5", "#6cd0dd", "#d4d8dd", "#7d8fa6", "#ff9aa2", "#8be3b0", "#f2d488", "#a3c8ff", "#d6bdfa", "#94e0ea", "#ffffff"],
-    ui: { canvas: "#1a2638", chrome: "#16202f", surface: "#22324a", raised: "#2a3d58", border: "#35577d", line: "#263a55", fg: "#e6ebf2", muted: "#aab7c4", dim: "#7d8fa6", accent: "#7fb2ff", selected: "#7fb2ff2e", hover: "#ffffff12", solid: "#4a7ab0" },
+    ui: { canvas: "#18212f", chrome: "#111824", surface: "#212c3d", raised: "#2a374b", border: "#33435a", line: "#222e3f", fg: "#e8edf4", muted: "#a3b0c2", dim: "#7b8ba1", accent: "#7fb2ff", selected: "#7fb2ff1f", hover: "#ffffff0d", solid: "#4a7fc4" },
   },
   graphite: {
     background: "#111113", foreground: "#edeef0", selection: "#2a3d55", cursor: "#0090ff",
     ansi: ["#1b2133", "#f0616d", "#3fca7a", "#e5b93a", "#5b9cff", "#b48cff", "#34c3d6", "#dbe2f1", "#5b6680", "#ff7b86", "#5fe39a", "#f5cd57", "#7fb2ff", "#c9a8ff", "#5fd8e8", "#ffffff"],
-    ui: { canvas: "#111113", chrome: "#18191b", surface: "#212225", raised: "#272a2d", border: "#3a3f45", line: "#2e3135", fg: "#edeef0", muted: "#b0b4ba", dim: "#696e77", accent: "#0090ff", selected: "#0090ff29", hover: "#ffffff0d", solid: "#0090ff" },
+    ui: { canvas: "#111113", chrome: "#18191b", surface: "#212225", raised: "#272a2d", border: "#34383e", line: "#26282c", fg: "#edeef0", muted: "#a9adb4", dim: "#82878f", accent: "#0090ff", selected: "#0090ff24", hover: "#ffffff0d", solid: "#0090ff" },
   },
 };
 const n = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"] as const;

@@ -4,7 +4,7 @@ import {
   CircleMinus, FileText, FolderGit2, FolderTree, GitBranch, Inbox, ListChecks, LoaderCircle, PanelRight, Pencil,
   Play, Search, Server, Settings, Square, User, WandSparkles, type LucideIcon,
 } from "lucide-react";
-import { agentIcons, IconButton, Meter } from "./icons";
+import { agentIcons, IconButton } from "./icons";
 import * as M from "./devkit/model.js";
 import type { Item, Plugin, Snap } from "./devkit/model.js";
 import type { Project } from "../../shared/ipc";
@@ -214,9 +214,6 @@ export default function Panel({ cwd: paneCwd, browse, platform, onPopup, onTypeA
         <div className="chips">
           {s.repo.branch ? <Chip tip={"브랜치 " + s.repo.branch}><GitBranch aria-hidden /><span className="branch mono">{s.repo.branch}</span></Chip> : null}
           <Chip tip={"워크트리 " + s.worktrees.length + "개"}><FolderGit2 aria-hidden />{s.worktrees.length}</Chip>
-          {s.services.length ? <Chip tip={"실행 중인 서버 " + running + "/" + s.services.length}><Server aria-hidden />{running}/{s.services.length}</Chip> : null}
-          <Chip tip={"이번 주 작업 " + recent + "건"}><ListChecks aria-hidden />{recent}</Chip>
-          <Chip tip={"세팅 " + counts.setup + " 완료"}><Settings aria-hidden /><Meter percent={total ? done / total * 100 : 0} />{counts.setup}</Chip>
           {!s.repo.devkit ? <Chip c="ansi3">.devkit 없음</Chip> : null}
         </div>
       ) : null}
@@ -230,7 +227,7 @@ export default function Panel({ cwd: paneCwd, browse, platform, onPopup, onTypeA
           return <button key={id} className={"ktab" + (tab === id ? " on" : "")} data-tip={description} aria-label={label}
             aria-pressed={tab === id} aria-description={tip + (count !== "" && count != null ? " · " + count : "")} onClick={() => pick(id)}>
             <Icon aria-hidden /><span className="ktab-label">{label}</span>
-            {count !== "" && count != null && <span className="badge">{count}</span>}
+            {count ? <span className="badge">{count}</span> : null}
           </button>;
         })}
       </div>
