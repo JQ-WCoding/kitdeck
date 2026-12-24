@@ -40,6 +40,7 @@ const api = {
   setBadge: (text: string) => ipcRenderer.send("badge:set", text),
   openExternal: (url: string) => ipcRenderer.send("shell:openExternal", url),
   openPath: (path: string) => ipcRenderer.invoke("shell:openPath", path) as Promise<string>,
+  fileMenu: (path: string) => ipcRenderer.send("menu:file", path),
   resolvePaths: (cwd: string, paths: string[]) => ipcRenderer.invoke("fs:resolve", cwd, paths) as Promise<(string | null)[]>,
   pathForFile: (f: File) => webUtils.getPathForFile(f),
   pickProject: () => ipcRenderer.invoke("project:pick") as Promise<Project | null>,

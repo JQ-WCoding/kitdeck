@@ -321,6 +321,14 @@ ipcMain.handle("shell:openPath", async (_e, path: string) => {
   if (err) shell.showItemInFolder(path);
   return err;
 });
+// The right-click menu of a file or folder in the 파일 tab. A macOS app is a folder too, and opening it would start it.
+ipcMain.on("menu:file", async (_e, path: string) => {
+  const s = await stat(path).catch(() => null);
+  if (!win || !s) return;
+  const open = s.isDirectory() && !(mac && /\.app$/i.test(path));
+  const manager = mac ? "Finder" : process.platform === "win32" ? "탐색기" : "파일 관리자";
+  Menu.buildFromTemplate([{ label: manager + "에서 " + (open ? "열기" : "보기"), click: () => { if (open) shell.openPath(path); else shell.showItemInFolder(path); } }]).popup({ window: win });
+});
 ipcMain.handle("project:pick", async () => {
   const r = await dialog.showOpenDialog(win!, { properties: ["openDirectory", "createDirectory"], title: "프로젝트 폴더" });
   if (r.canceled || !r.filePaths[0]) return null;

@@ -45,7 +45,7 @@ export default function Files({ root, filter, open, sel, onToggle, onSelect, onO
     const shown = e.dir && open[e.path], Icon = e.dir ? (shown ? FolderOpen : Folder) : FileText;
     return <button key={e.path} type="button" className={"krow frow" + (e.path === sel ? " on" : "")} style={{ paddingLeft: 8 + depth * 14 }} data-tip={e.path + (e.dir ? "" : " · 더블클릭하면 탭으로 열기")}
       aria-expanded={e.dir ? !!shown : undefined} onClick={() => (e.dir ? onToggle(e.path) : onSelect(e.path))}
-      onDoubleClick={e.dir ? undefined : () => onOpen(e.path, false)}>
+      onDoubleClick={e.dir ? undefined : () => onOpen(e.path, false)} onContextMenu={(ev) => { ev.preventDefault(); window.kd.fileMenu(e.path); }}>
       <span className="twist">{e.dir ? (shown ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />) : null}</span>
       <Icon className={e.dir ? "folder" : "muted"} aria-hidden />
       <span className="l1">{where == null ? e.name : base(e.name)}</span>
