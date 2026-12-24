@@ -20,8 +20,14 @@ export const termAction = (id: string, action: TermAction) => window.dispatchEve
 
 const mac = navigator.userAgent.includes("Mac");
 const MOD = mac ? "⌘" : "Ctrl";
-// Paths as agents and tools print them: src/a.ts, ./x, ../y, ~/z, /abs/p, each with an optional :line[:col].
-const PATH_RE = /(?:~|\.{1,2})?\/?[\w.@+-]+(?:\/[\w.@+-]+)+(?::\d+){0,2}|\.{0,2}\/[\w.@+-]+(?::\d+){0,2}/g;
+// Paths as agents and tools print them: src/a.ts, ./x, ../y, ~/z, /abs/p, docs/문구.sql, each with an optional :line[:col].
+const PATH_RE = /(?:~|\.{1,2})?\/?[\p{L}\p{M}\p{N}_.@+-]+(?:\/[\p{L}\p{M}\p{N}_.@+-]+)+(?::\d+){0,2}|\.{0,2}\/[\p{L}\p{M}\p{N}_.@+-]+(?::\d+){0,2}/gu;
+// A match may run on into a Korean particle or a full stop ("a.md를", "a.md."): the path as matched, then without them.
+function readings(path: string): string[] {
+  const out = [path];
+  while (/[^/.][\p{Script=Hangul}.]$/u.test(path)) out.push(path = path.slice(0, -1));
+  return out;
+}
 const quote = (p: string) => (mac || !navigator.userAgent.includes("Windows") ? (/^[\w@%+=:,./-]+$/.test(p) ? p : "'" + p.replace(/'/g, "'\\''") + "'") : '"' + p + '"');
 
 export default function Terminal({ id, cwd, startup, theme = "navy", fontSize = 13, visible, focused, onFocus, onExit }: Props) {
@@ -113,13 +119,15 @@ export default function Terminal({ id, cwd, startup, theme = "navy", fontSize = 
         }
         const found = [...text.matchAll(PATH_RE)].filter((m) => !/\S*:\/\/\S*$/.test(text.slice(0, m.index))); // not inside a URL
         if (!found.length) return done(undefined);
-        window.kd.resolvePaths(cwdRef.current, found.map((m) => m[0].replace(/(?::\d+){1,2}$/, ""))).then((abs) => {
+        const tries = found.flatMap((m) => readings(m[0].replace(/(?::\d+){1,2}$/, "")).map((path, i) => ({ m, path, text: i ? path : m[0] })));
+        window.kd.resolvePaths(cwdRef.current, tries.map((r) => r.path)).then((abs) => {
           const links: ILink[] = [];
-          found.forEach((m, i) => {
-            const p = abs[i];
-            if (!p) return;
+          found.forEach((m) => {
+            const i = tries.findIndex((r, k) => r.m === m && abs[k]);
+            if (i < 0) return;
+            const p = abs[i]!, { text } = tries[i], last = col[m.index! + text.length - 1];
             links.push({
-              range: { start: { x: col[m.index!] + 1, y }, end: { x: col[m.index! + m[0].length - 1] + 1, y } }, text: m[0],
+              range: { start: { x: col[m.index!] + 1, y }, end: { x: last + (line.getCell(last)?.getWidth() || 1), y } }, text,
               activate: (ev) => { if (mac ? ev.metaKey : ev.ctrlKey) window.kd.openPath(p); },
               hover: () => { if (box.current) box.current.title = MOD + "+클릭: " + p + " 열기"; },
               leave: () => { if (box.current) box.current.title = ""; },
