@@ -375,7 +375,7 @@ export default function App() {
             return (
               <div key={p.id} className={"pane" + (tab?.focus === p.id && Object.keys(layout.out).length > 1 ? " focused" : "")}
                 style={r ? { left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) } : { display: "none" }}>
-                {p.file ? <Boundary name="파일"><FilePane path={p.file} tail={p.tail} visible={vis} focused={owner?.focus === p.id} onFocus={() => focus(p.id)} onLink={(f) => openFile(f, p.cwd, false)} /></Boundary>
+                {p.file ? <Boundary name="파일"><FilePane path={p.file} tail={p.tail} visible={vis} focused={owner?.focus === p.id} closeTip={"파일 닫기 (" + closeShortcut + ")"} onFocus={() => focus(p.id)} onClose={() => closePane(p.id)} onLink={(f) => openFile(f, p.cwd, false)} /></Boundary>
                   : <Terminal id={p.id} cwd={p.cwd} startup={STARTUP[p.kind]} theme={theme} fontSize={fontSize} visible={vis} focused={owner?.focus === p.id}
                     onFocus={() => focus(p.id)} onExit={() => closePane(p.id)} />}
               </div>

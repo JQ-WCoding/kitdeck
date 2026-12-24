@@ -237,6 +237,9 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; user-selec
 .seg button:hover { background: var(--hover); }
 .seg button.on { background: var(--selected); color: var(--fg); }
 .file-pane { width: 100%; height: 100%; overflow: auto; outline: none; }
+/* Stays in the corner while the file scrolls, taking no height of its own. */
+.file-pane > .icon { position: sticky; top: 8px; z-index: 3; display: flex; margin: 8px 8px -34px auto; background: var(--raised); }
+.file-pane h3 { padding-right: 28px; }
 .kprev { flex: 1 1 0; min-height: 110px; margin: 0 8px 8px; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--canvas); }
 .prev { min-height: 100%; box-sizing: border-box; padding: 14px 15px 20px; display: flex; flex-direction: column; gap: 10px; overflow-wrap: anywhere; line-height: 1.5; }
 .prev h3 { margin: 0; font-size: 15px; }
