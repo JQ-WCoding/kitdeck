@@ -201,7 +201,7 @@ body.tab-dragging, body.tab-dragging * { cursor: grabbing !important; user-selec
 .krow { display: flex; align-items: center; gap: 9px; min-height: 30px; padding: 5px 10px; border-radius: 8px; cursor: pointer; }
 .krow:hover { background: var(--hover); }
 .krow.on { background: var(--selected); }
-.frow { width: 100%; min-height: 26px; padding: 3px 8px; gap: 6px; text-align: left; }
+.frow { width: 100%; min-height: 26px; padding: 3px 8px; gap: 6px; text-align: left; user-select: none; }
 .frow .folder { color: var(--ansi4); }
 .frow .l1 { flex: 0 1 auto; }
 .frow .l2 { flex: 1 1 0; min-width: 40px; }

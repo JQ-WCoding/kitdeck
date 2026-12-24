@@ -1,21 +1,31 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, CircleAlert, FileText, Folder, FolderOpen, Inbox, LoaderCircle } from "lucide-react";
 import type { FileEntry, FileList } from "../../shared/ipc";
-import { base } from "./model";
+import { base, inside } from "./model";
 import { FileView, type OpenFile } from "./preview";
 import Split, { type SplitAt } from "./Split";
 
 // The panel's 파일 tab: the project's folders as a tree, each read when it is opened, over the selected file.
 // With a filter, the files anywhere in the project whose name or path has it.
+// ⌘/Ctrl+click and Shift+click select several rows, to move them to the trash together.
 type Props = {
-  root: string; filter: string; open: Record<string, boolean>; sel?: string;
+  root: string; filter: string; open: Record<string, boolean>; sel?: string; platform: string;
   onToggle: (dir: string) => void; onSelect: (file: string) => void; onOpen: OpenFile; split: SplitAt;
 };
 
-export default function Files({ root, filter, open, sel, onToggle, onSelect, onOpen, split }: Props) {
+export default function Files({ root, filter, open, sel, platform, onToggle, onSelect, onOpen, split }: Props) {
   const [lists, setLists] = useState<Record<string, FileList | null>>({});
   const [found, setFound] = useState<{ root: string; q: string; list: FileList } | null>(null);
+  // The selected rows; null while it is just the previewed file.
+  const [marks, setMarks] = useState<string[] | null>(null);
+  const [again, setAgain] = useState(0);
+  const anchor = useRef<string | undefined>(undefined);
   const q = filter.trim();
+  // What is inside a selected folder goes with it, so it shows as selected too.
+  const marked = (p: string) => (marks ? marks.some((m) => inside(p, m)) : p === sel);
+  // The rows on screen, in order. Only these are ever deleted, not one selected and then folded or filtered away.
+  const rows: string[] = [];
+  const picked = () => rows.filter(marked);
 
   // The folders on screen, read again every 3 s: agents add and remove files while the tree is open.
   useEffect(() => {
@@ -32,20 +42,49 @@ export default function Files({ root, filter, open, sel, onToggle, onSelect, onO
     read();
     const t = setInterval(() => { if (!document.hidden) read(); }, 3000);
     return () => { on = false; clearInterval(t); };
-  }, [root, open]);
+  }, [root, open, again]);
 
   useEffect(() => {
     if (!q) return;
     let on = true;
     const t = setTimeout(() => window.kd.findFiles(root, q).then((list) => { if (on) setFound({ root, q, list }); }), 200);
     return () => { on = false; clearTimeout(t); };
-  }, [root, q]);
+  }, [root, q, again]);
+
+  useEffect(() => { setMarks(null); anchor.current = undefined; }, [root]);
+  useEffect(() => window.kd.onTrashed((gone, failed) => {
+    setMarks((cur) => (failed.length ? failed : cur && cur.filter((p) => !gone.some((g) => inside(p, g)))));
+    setAgain((n) => n + 1);
+  }), []);
+
+  const click = (ev: React.MouseEvent, e: FileEntry) => {
+    const from = rows.indexOf(anchor.current ?? sel ?? ""), to = rows.indexOf(e.path);
+    if (ev.shiftKey && from >= 0) { setMarks(rows.slice(Math.min(from, to), Math.max(from, to) + 1)); return; }
+    anchor.current = e.path;
+    if (ev.metaKey || ev.ctrlKey) { const cur = picked(); setMarks(cur.includes(e.path) ? cur.filter((p) => !inside(p, e.path) && !inside(e.path, p)) : [...cur, e.path]); return; }
+    // Opening a folder selects nothing: the delete key must take neither the previewed file nor the whole folder.
+    if (e.dir) { setMarks([]); onToggle(e.path); } else { setMarks(null); onSelect(e.path); }
+  };
+  const menu = (ev: React.MouseEvent, e: FileEntry) => {
+    ev.preventDefault();
+    if (marked(e.path)) { window.kd.fileMenu(root, picked()); return; }
+    anchor.current = e.path;
+    setMarks([e.path]); window.kd.fileMenu(root, [e.path]);
+  };
+  const key = (ev: React.KeyboardEvent) => {
+    if (ev.key === "Escape") setMarks(null);
+    if (platform === "darwin" ? !(ev.metaKey && ev.key === "Backspace") : ev.key !== "Delete") return;
+    ev.preventDefault();
+    const paths = picked();
+    if (paths.length) window.kd.trashFiles(root, paths);
+  };
 
   const row = (e: FileEntry, depth: number, where?: string) => {
     const shown = e.dir && open[e.path], Icon = e.dir ? (shown ? FolderOpen : Folder) : FileText;
-    return <button key={e.path} type="button" className={"krow frow" + (e.path === sel ? " on" : "")} style={{ paddingLeft: 8 + depth * 14 }} data-tip={e.path + (e.dir ? "" : " · 더블클릭하면 탭으로 열기")}
-      aria-expanded={e.dir ? !!shown : undefined} onClick={() => (e.dir ? onToggle(e.path) : onSelect(e.path))}
-      onDoubleClick={e.dir ? undefined : () => onOpen(e.path, false)} onContextMenu={(ev) => { ev.preventDefault(); window.kd.fileMenu(e.path); }}>
+    rows.push(e.path);
+    return <button key={e.path} type="button" className={"krow frow" + (marked(e.path) ? " on" : "")} style={{ paddingLeft: 8 + depth * 14 }} data-tip={e.path + (e.dir ? "" : " · 더블클릭하면 탭으로 열기")}
+      aria-expanded={e.dir ? !!shown : undefined} onClick={(ev) => click(ev, e)}
+      onDoubleClick={e.dir ? undefined : (ev) => { if (!ev.metaKey && !ev.ctrlKey && !ev.shiftKey) onOpen(e.path, false); }} onContextMenu={(ev) => menu(ev, e)}>
       <span className="twist">{e.dir ? (shown ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />) : null}</span>
       <Icon className={e.dir ? "folder" : "muted"} aria-hidden />
       <span className="l1">{where == null ? e.name : base(e.name)}</span>
@@ -78,7 +117,7 @@ export default function Files({ root, filter, open, sel, onToggle, onSelect, onO
 
   // The preview's place is kept while no file is picked: a list that shrank on the first click would move the row away
   // from the second click of a double click.
-  return <Split {...split} list={<div className="files">{list}</div>}>{sel ? <div className="prev">
+  return <Split {...split} list={<div className="files" onKeyDown={key}>{list}</div>}>{sel ? <div className="prev">
     <h3>{base(sel).normalize("NFC")}</h3>
     <div className="loc mono">{sel.normalize("NFC")}</div>
     <FileView key={sel} path={sel} onOpen={onOpen} />

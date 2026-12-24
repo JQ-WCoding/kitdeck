@@ -40,7 +40,13 @@ const api = {
   setBadge: (text: string) => ipcRenderer.send("badge:set", text),
   openExternal: (url: string) => ipcRenderer.send("shell:openExternal", url),
   openPath: (path: string) => ipcRenderer.invoke("shell:openPath", path) as Promise<string>,
-  fileMenu: (path: string) => ipcRenderer.send("menu:file", path),
+  fileMenu: (root: string, paths: string[]) => ipcRenderer.send("menu:file", root, paths),
+  trashFiles: (root: string, paths: string[]) => ipcRenderer.send("files:trash", root, paths),
+  onTrashed: (fn: (gone: string[], failed: string[]) => void) => {
+    const h = (_e: unknown, gone: string[], failed: string[]) => fn(gone, failed);
+    ipcRenderer.on("files:trashed", h);
+    return () => { ipcRenderer.removeListener("files:trashed", h); };
+  },
   resolvePaths: (cwd: string, paths: string[]) => ipcRenderer.invoke("fs:resolve", cwd, paths) as Promise<(string | null)[]>,
   pathForFile: (f: File) => webUtils.getPathForFile(f),
   pickProject: () => ipcRenderer.invoke("project:pick") as Promise<Project | null>,

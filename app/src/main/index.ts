@@ -1,9 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, utilityProcess, type UtilityProcess, type MenuItemConstructorOptions } from "electron";
 import { execFile } from "node:child_process";
 import { statSync, watchFile } from "node:fs";
-import { stat } from "node:fs/promises";
+import { lstat, stat } from "node:fs/promises";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { homedir } from "node:os";
 import { findFiles, listDir } from "./files";
 import { declareFiles, liveKey, serveFiles } from "./kdfile";
@@ -321,13 +321,37 @@ ipcMain.handle("shell:openPath", async (_e, path: string) => {
   if (err) shell.showItemInFolder(path);
   return err;
 });
-// The right-click menu of a file or folder in the 파일 tab. A macOS app is a folder too, and opening it would start it.
-ipcMain.on("menu:file", async (_e, path: string) => {
-  const s = await stat(path).catch(() => null);
-  if (!win || !s) return;
-  const open = s.isDirectory() && !(mac && /\.app$/i.test(path));
+// The rows selected in the 파일 tab go to the OS trash, never deleted for good; the window hears which ones went.
+// What is inside a selected folder goes with it.
+const topmost = (paths: string[]) => paths.filter((p) => !paths.some((q) => p !== q && p.startsWith(q + sep)));
+// One question at a time: a held key would stack them up.
+let asking = false;
+async function trash(root: string, top: string[]) {
+  if (!win || !top.length || asking) return;
+  asking = true;
+  const r = await dialog.showMessageBox(win, {
+    type: "warning", buttons: ["휴지통으로 이동", "취소"], defaultId: 1, cancelId: 1,
+    message: top.length > 1 ? "선택한 항목 " + top.length + "개를 휴지통으로 옮길까요?" : "이 항목을 휴지통으로 옮길까요?",
+    detail: top.slice(0, 10).map((p) => relative(root, p).normalize("NFC")).join("\n") + (top.length > 10 ? "\n외 " + (top.length - 10) + "개" : ""),
+  }).finally(() => { asking = false; });
+  if (r.response !== 0) return;
+  const gone: string[] = [], failed: string[] = [];
+  // One that is no longer there (asked twice, or removed by an agent) did not fail.
+  for (const p of top) await shell.trashItem(p).catch(() => lstat(p).then(() => true, () => false)).then((left) => (left ? failed : gone).push(p));
+  win?.webContents.send("files:trashed", gone, failed);
+}
+ipcMain.on("files:trash", (_e, root: string, paths: string[]) => trash(root, topmost(paths)));
+// The right-click menu of the 파일 tab's rows. A macOS app is a folder too, and opening it would start it.
+ipcMain.on("menu:file", async (_e, root: string, all: string[]) => {
+  const paths = topmost(all), path = paths[0], s = await stat(path).catch(() => null);
+  if (!win) return;
+  const open = !!s?.isDirectory() && !(mac && /\.app$/i.test(path));
   const manager = mac ? "Finder" : process.platform === "win32" ? "탐색기" : "파일 관리자";
-  Menu.buildFromTemplate([{ label: manager + "에서 " + (open ? "열기" : "보기"), click: () => { if (open) shell.openPath(path); else shell.showItemInFolder(path); } }]).popup({ window: win });
+  const show: MenuItemConstructorOptions[] = paths.length > 1 ? [] : [
+    { label: manager + "에서 " + (open ? "열기" : "보기"), click: () => { if (open) shell.openPath(path); else shell.showItemInFolder(path); } },
+    { type: "separator" },
+  ];
+  Menu.buildFromTemplate([...show, { label: (paths.length > 1 ? paths.length + "개 " : "") + "휴지통으로 이동…", click: () => trash(root, paths) }]).popup({ window: win });
 });
 ipcMain.handle("project:pick", async () => {
   const r = await dialog.showOpenDialog(win!, { properties: ["openDirectory", "createDirectory"], title: "프로젝트 폴더" });

@@ -93,6 +93,13 @@ export default function Panel({ cwd: paneCwd, browse, platform, onPopup, onTypeA
     }
   }, []);
   useEffect(() => { if (browse) setBrowseTab("files"); }, [browse]);
+  // Files moved to the trash from the 파일 tab, heard here so the result shows whichever tab is open by then.
+  useEffect(() => window.kd.onTrashed((gone, failed) => {
+    const nfc = (p: string) => p.normalize("NFC");
+    if (gone.length) onToast("휴지통으로 옮김: " + gone.length + "개", "ok");
+    if (failed.length) onToast("휴지통으로 옮기지 못했습니다: " + failed.map((p) => nfc(M.base(p))).join(", "), "err");
+    setSel((x) => Object.fromEntries(Object.entries(x).filter(([k, p]) => !k.endsWith("|files") || !gone.some((g) => inside(nfc(p), nfc(g))))));
+  }), [onToast]);
   const loadPlugin = useCallback(() => window.kd.cli.plugin().then((p) => setPlugin(p as Plugin)), []);
 
   useEffect(() => { loadPlugin(); const t = setInterval(loadPlugin, 60000); return () => clearInterval(t); }, [loadPlugin]);
@@ -255,7 +262,7 @@ export default function Panel({ cwd: paneCwd, browse, platform, onPopup, onTypeA
         })() : null}
         {tab === "rules" ? <div className="dim small legend"><Pill label="항상" c="accent" /> 처음에 읽음 <Pill label="필요 시" c="ansi6" /> 링크를 따라 읽음 <Pill label="연결 없음" c="ansi3" /> 안 읽힐 수 있음</div> : null}
       </div>
-      {tab === "files" ? (filesRoot ? <Files root={filesRoot} filter={filter} open={fold} sel={sel[filesRoot + "|files"]}
+      {tab === "files" ? (filesRoot ? <Files root={filesRoot} filter={filter} open={fold} sel={sel[filesRoot + "|files"]} platform={platform}
         onToggle={(d) => setFold((f) => ({ ...f, [d]: !f[d] }))} onSelect={(f) => setSel((x) => ({ ...x, [filesRoot + "|files"]: f }))} onOpen={openFile} split={split} /> : null) :
       <Split {...split} list={s ? (list.length ? list : <div className="empty"><Inbox aria-label={filter ? "검색 결과 없음" : "표시할 항목 없음"} />{filter ? "필터와 일치하는 항목이 없습니다" : "표시할 항목이 없습니다"}</div>) : <div className="empty"><LoaderCircle aria-label="목록을 불러오는 중" />불러오는 중…</div>}>
         {target ? <Preview it={target} snap={s} root={root} plugin={plugin} arm={arm} armOr={armOr} archive={archive}
