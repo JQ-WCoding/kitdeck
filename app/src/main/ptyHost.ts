@@ -2,7 +2,9 @@
 // terminal host), so a slow pty never blocks the window and node-pty stays out of the main process.
 import * as pty from "node-pty";
 import { execFile } from "node:child_process";
-import { readlinkSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { HostIn, HostOut } from "../shared/ipc";
 
 const terms = new Map<string, pty.IPty>();
@@ -63,7 +65,34 @@ function pollProc() {
     if (procs.get(id) !== name) { procs.set(id, name); send({ type: "proc", id, name }); }
   }
 }
-setInterval(() => { pollCwd(); pollProc(); }, 1500);
+// The conversation each claude is in, so the next start of the app can resume it. Claude Code keeps it in
+// <config>/sessions/<pid>.json and rewrites it on /clear; claude is the leader of its terminal's foreground group.
+// Without that file (another version, Windows) nothing is reported and the pane comes back as a shell.
+const claudeDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+const sessions = new Map<string, string>();
+// One without a message yet has no transcript, and claude --resume would not find it.
+const written = (session: string) => {
+  const top = join(claudeDir, "projects");
+  return readdirSync(top).some((d) => existsSync(join(top, d, session + ".jsonl")));
+};
+function pollSession() {
+  if (process.platform === "win32") return;
+  for (const id of [...sessions.keys()]) if (procs.get(id) !== "claude") { sessions.delete(id); if (terms.has(id)) send({ type: "session", id, session: null }); }
+  const list = [...terms.entries()].filter(([id]) => procs.get(id) === "claude");
+  if (!list.length) return;
+  execFile("ps", ["-o", "pid=,tpgid=", "-p", list.map(([, t]) => t.pid).join(",")], { timeout: 3000 }, (_err, out) => {
+    const front = new Map((out || "").trim().split("\n").map((l) => l.trim().split(/\s+/) as [string, string]));
+    for (const [id, t] of list) {
+      try {
+        const { sessionId } = JSON.parse(readFileSync(join(claudeDir, "sessions", front.get(String(t.pid)) + ".json"), "utf8"));
+        if (!sessionId || sessions.get(id) === sessionId || !terms.has(id) || !written(sessionId)) continue;
+        sessions.set(id, sessionId);
+        send({ type: "session", id, session: sessionId });
+      } catch { /* starting, or being written */ }
+    }
+  });
+}
+setInterval(() => { pollCwd(); pollProc(); pollSession(); }, 1500);
 
 function defaultShell(): { file: string; args: string[] } {
   if (process.platform === "win32") return { file: "powershell.exe", args: ["-NoLogo"] };
@@ -83,7 +112,7 @@ port.on("message", (e: { data: HostIn }) => {
       terms.set(m.id, t);
       cwds.set(m.id, m.cwd);
       t.onData((data) => send({ type: "data", id: m.id, data }));
-      t.onExit(({ exitCode, signal }) => { terms.delete(m.id); cwds.delete(m.id); procs.delete(m.id); queues.delete(m.id); send({ type: "exit", id: m.id, code: exitCode, signal }); });
+      t.onExit(({ exitCode, signal }) => { terms.delete(m.id); cwds.delete(m.id); procs.delete(m.id); sessions.delete(m.id); queues.delete(m.id); send({ type: "exit", id: m.id, code: exitCode, signal }); });
       send({ type: "spawned", id: m.id, pid: t.pid });
     } else if (m.type === "input") write(m.id, m.data);
     else if (m.type === "resize") terms.get(m.id)?.resize(Math.max(2, m.cols), Math.max(1, m.rows));

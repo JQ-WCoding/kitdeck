@@ -14,7 +14,7 @@ import Boundary from "./Boundary";
 import { HALF } from "./Split";
 import { follow } from "./drag";
 import { dropAt, graft, leaf, leaves, rects, remove, setRatio, split, type Node } from "./layout";
-import { KIND_LABEL, STARTUP, base, newId, paneName, type Kind, type Pane, type Tab } from "./model";
+import { KIND_LABEL, base, newId, packWork, paneName, startup, unpackWork, type Kind, type Pane, type Tab } from "./model";
 import { cssVars, type ThemeName } from "./theme";
 import { settle } from "./turn";
 
@@ -63,14 +63,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    // Terminals are not restored across a reload, so any left in the pty host are orphans.
+    // A reload opens new terminals in the saved tabs, so any left in the pty host are orphans.
     window.kd.pty.killAll();
     Promise.all([window.kd.info(), window.kd.state.load()]).then(([i, s]) => {
       setInfo(i); setProjects(s.projects); setSidebar(s.sidebar); setPanel(s.panel ?? true); setPanelWidth(s.panelWidth ?? 440); setPanelSplit(s.panelSplit ?? HALF); setSidebarWidth(s.sidebarWidth ?? 248); setTheme(s.theme ?? "navy"); setFontSize(s.fontSize ?? 13); loaded.current = true;
-      openTab(s.projects[0]?.path || i.home, "shell");
+      const w = unpackWork(s.workspace);
+      if (w) { setPanes(w.panes); setTabs(w.tabs); setActive(w.active); }
+      else openTab(s.projects[0]?.path || i.home, "shell");
     });
   }, [openTab]);
-  useEffect(() => { if (loaded.current) window.kd.state.save({ projects, sidebar, panel, panelWidth, panelSplit, sidebarWidth, theme, fontSize }); }, [projects, sidebar, panel, panelWidth, panelSplit, sidebarWidth, theme, fontSize]);
+  useEffect(() => { if (loaded.current) window.kd.state.save({ projects, sidebar, panel, panelWidth, panelSplit, sidebarWidth, theme, fontSize, workspace: packWork(tabs, panes, active) }); }, [projects, sidebar, panel, panelWidth, panelSplit, sidebarWidth, theme, fontSize, tabs, panes, active]);
   useEffect(() => { for (const [k, v] of Object.entries(cssVars(theme))) document.documentElement.style.setProperty(k, v); }, [theme]);
 
   const toast = useCallback((text: string, level?: "ok" | "err") => {
@@ -95,6 +97,7 @@ export default function App() {
   // The shell's folder as the pty host sees it (after a cd), so tabs, the sidebar and the panel follow it.
   useEffect(() => window.kd.pty.on((m) => {
     if (m.type === "cwd") setPanes((x) => (x[m.id] && x[m.id].cwd !== m.cwd ? { ...x, [m.id]: { ...x[m.id], cwd: m.cwd } } : x));
+    else if (m.type === "session") setPanes((x) => (x[m.id] ? { ...x, [m.id]: { ...x[m.id], session: m.session ?? undefined } } : x));
     else if (m.type === "proc") {
       const prog = base(m.name).toLowerCase().replace(/\.exe$/, "");
       const k: Kind | undefined = prog === "claude" || prog === "codex" ? prog : undefined;
@@ -102,7 +105,7 @@ export default function App() {
     } else if (m.type === "down") {
       // The agents ended with the pty host; a terminal reopened after it is a plain shell.
       setRunning({});
-      setPanes((x) => Object.fromEntries(Object.entries(x).map(([id, p]) => [id, p.kind === "file" ? p : { ...p, kind: "shell" as const }])));
+      setPanes((x) => Object.fromEntries(Object.entries(x).map(([id, p]) => [id, p.kind === "file" ? p : { ...p, kind: "shell" as const, session: undefined }])));
     }
   }), []);
 
@@ -376,7 +379,7 @@ export default function App() {
               <div key={p.id} className={"pane" + (tab?.focus === p.id && Object.keys(layout.out).length > 1 ? " focused" : "")}
                 style={r ? { left: pct(r.x), top: pct(r.y), width: pct(r.w), height: pct(r.h) } : { display: "none" }}>
                 {p.file ? <Boundary name="파일"><FilePane path={p.file} tail={p.tail} visible={vis} focused={owner?.focus === p.id} closeTip={"파일 닫기 (" + closeShortcut + ")"} onFocus={() => focus(p.id)} onClose={() => closePane(p.id)} onLink={(f) => openFile(f, p.cwd, false)} /></Boundary>
-                  : <Terminal id={p.id} cwd={p.cwd} startup={STARTUP[p.kind]} theme={theme} fontSize={fontSize} visible={vis} focused={owner?.focus === p.id}
+                  : <Terminal id={p.id} cwd={p.cwd} startup={startup(p)} theme={theme} fontSize={fontSize} visible={vis} focused={owner?.focus === p.id}
                     onFocus={() => focus(p.id)} onExit={() => closePane(p.id)} />}
               </div>
             );

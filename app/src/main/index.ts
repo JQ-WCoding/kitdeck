@@ -238,7 +238,8 @@ function createWindow() {
       message: "kitdeck 화면이 예기치 않게 종료되었습니다",
       detail: "다시 열면 새 터미널로 시작합니다. 열려 있던 터미널과 세션은 종료됩니다.",
     });
-    if (r.response === 0) win?.webContents.reload(); else win?.destroy();
+    // Without the saved tabs: one of them may be what crashed it.
+    if (r.response === 0) { save({ ...load(), workspace: undefined }); win?.webContents.reload(); } else win?.destroy();
   });
   let t: ReturnType<typeof setTimeout> | undefined;
   const keep = () => {
@@ -266,7 +267,12 @@ const forget = (id: string) => rmSync(join(statusDir(), id + ".json"), { force: 
 ipcMain.on("pty:kill", (_e, id: string) => { toHost({ type: "kill", id }); forget(id); });
 ipcMain.on("pty:killAll", () => { toHost({ type: "killAll" }); rmSync(statusDir(), { recursive: true, force: true }); });
 ipcMain.handle("app:info", () => ({ platform: process.platform, home: homedir(), version: app.getVersion(), cli: cli() }));
-ipcMain.handle("state:load", () => load());
+// The window opens the saved tabs again, without the panes whose folder or file is gone.
+ipcMain.handle("state:load", () => {
+  const s = load(), panes = s.workspace?.panes ?? {};
+  for (const [id, p] of Object.entries(panes)) if (!existsSync(p?.file ?? p?.cwd ?? "")) delete panes[id];
+  return s;
+});
 ipcMain.handle("state:save", (_e, s: Saved) => save(s));
 ipcMain.handle("status:read", () => readStatus());
 ipcMain.handle("cli:limits", () => cliJson(["--limits"]));

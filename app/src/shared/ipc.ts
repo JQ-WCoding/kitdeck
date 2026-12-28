@@ -12,6 +12,8 @@ export type HostOut =
   | { type: "spawned"; id: string; pid: number }
   | { type: "cwd"; id: string; cwd: string }
   | { type: "proc"; id: string; name: string }
+  // The Claude Code conversation in a terminal; null once claude has quit there.
+  | { type: "session"; id: string; session: string | null }
   | { type: "error"; id: string; message: string }
   // The pty host itself ended, and every terminal with it.
   | { type: "down" };
@@ -23,7 +25,10 @@ export type Project = { path: string; name: string };
 export type FileEntry = { name: string; path: string; dir: boolean };
 export type FileList = { items: FileEntry[]; more: number; partial?: boolean };
 export type Bounds = { x: number; y: number; width: number; height: number };
-export type Saved = { projects: Project[]; sidebar: boolean; panel?: boolean; panelWidth?: number; panelSplit?: number; sidebarWidth?: number; theme?: "navy" | "graphite"; fontSize?: number; bounds?: Bounds };
+// The open tabs (each a tree of pane ids) and what each pane showed; the renderer's Tab and Pane without what does not outlive the app.
+export type SavedNode = { t: "leaf"; id: string } | { t: "split"; dir: "row" | "col"; ratio: number; a: SavedNode; b: SavedNode };
+export type Workspace = { tabs: { id: string; root: SavedNode; focus: string }[]; panes: Record<string, { cwd: string; file?: string; tail?: number; session?: string }>; active: string | null };
+export type Saved = { workspace?: Workspace; projects: Project[]; sidebar: boolean; panel?: boolean; panelWidth?: number; panelSplit?: number; sidebarWidth?: number; theme?: "navy" | "graphite"; fontSize?: number; bounds?: Bounds };
 export type LimitWindow = { used: number; resets_at?: number; window_mins?: number };
 export type Limits = {
   claude?: { updated_at?: number; windows?: Record<string, LimitWindow> } | null;
